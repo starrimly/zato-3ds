@@ -1,0 +1,138 @@
+<h1 align="center">Z.A.T.O. // 3DS</h1>
+
+<p align="center">
+  <sub>
+    《Z.A.T.O. // I Love the World and Everything In It》的 New Nintendo 3DS 非官方原生引擎移植<br>
+    不使用 Ren'Py 运行时，也不经过模拟器
+  </sub>
+</p>
+
+<p align="center">
+  <a href="README.md">English</a> |
+  <strong>简体中文</strong>
+</p>
+
+<p align="center">
+  <img alt="平台：New 3DS" src="https://img.shields.io/badge/Platform-New%203DS-A33A3A?style=flat-square">
+  <img alt="引擎：C++17 与 libctru" src="https://img.shields.io/badge/Engine-C%2B%2B17%20%26%20libctru-335C81?style=flat-square">
+  <a href="LICENSE"><img alt="许可证：MIT，仅限代码" src="https://img.shields.io/badge/License-MIT%20%28Code%20Only%29-2F6B4F?style=flat-square"></a>
+  <img alt="原作：Steam 免费发布" src="https://img.shields.io/badge/Original%20Game-Steam%20Freeware-1B2838?style=flat-square">
+</p>
+
+<p align="center"><img src="docs/assets/promo.png" alt="在新 Nintendo 3DS 上运行的 Z.A.T.O." width="92%"></p>
+
+## 关于
+
+《Z.A.T.O. // I Love the World and Everything In It》是 Steam 上的免费视觉小说（AppID [4122860](https://store.steampowered.com/app/4122860/)）。本项目在 New Nintendo 3DS 上运行你从自己的 Steam 副本中提取的游戏数据。引擎以 C++17 从零编写，依赖 libctru、Citro2D、Citro3D、NDSP 与 libjpeg；3DS 端不包含 Ren'Py。
+
+转换在 PC 上离线完成。Python 工具链将剧本编译为 `.zbin` 字节码，生成逐句对齐的 `.zstr` 字符串表，把纹理烘焙成 `.t3x`，并将音频转码为 IMA-ADPCM。3DS 运行时只读取这些烘焙结果，不解析原始脚本，也不做资源格式转换。
+
+## 渲染与硬件
+
+- 启动时调用 `osSetSpeedupEnable(true)`，解锁 New 3DS 的 804 MHz 主频与 L2 缓存。
+- 上屏默认使用 800×240 宽屏模式。文字按 2:1 字形比例渲染，利用多出的横向像素。
+- 推动 3D 滑块后，上屏切换为 400×240 双眼画面。引擎按当前眼间距重建渲染目标，四层视差与雪花粒子随之移动。
+- 背景、立绘和 UI 烘焙为 ETC1 或 ETC1A4 压缩纹理（`.t3x`）。Core1 上的后台线程会向前检查 5–8 句对话，并预加载对应纹理。
+
+## 音频与视频
+
+- BGM、音效和视频音轨离线转码为 24 kHz IMA-ADPCM。CPU 解码采样后，由 NDSP 分通道播放。
+- `aptHook` 处理休眠与合盖：暂停音频和视频，系统唤醒后再恢复。
+- 58 秒片头保存为 512×256 JPEG 序列，由 `libjpeg` 逐帧软解，并与 24 kHz IMA-ADPCM 音轨同步播放。
+- 全程没有使用硬件视频解码。
+
+## 阅读与操作
+
+下屏为触控面板，提供语言切换、字幕位置、快存/快读、自动播放、Backlog 和系统菜单；主要按键如下。
+
+| 操作 | 功能 |
+| --- | --- |
+| `L` | 循环切换语言：EN → EN+ZH → ZH |
+| 长按 `R` | 临时显示中文译文 |
+| `Select` | 切换字幕位置：上屏字幕，或下屏文字配干净上图 |
+| `A` | 推进对话；当前句未显示完时先补全 |
+| `B` | 隐藏界面 |
+| `X` | Backlog |
+| `Y` | 自动播放 |
+| `ZL` / `ZR` | 快存 / 快读 |
+| `Start` | 系统菜单（存档槽、章节跳转、画廊、设置） |
+| 长按十字键右 | 快进 |
+| `Start` + `Select` | 退出到 HOME 菜单或 Homebrew Launcher |
+
+英文台词由本地 Steam 数据生成，不纳入仓库。仓库附带 11,951 句社区简体中文译文，位于 `translations/zh_cn.json`，在构建时写入游戏，运行时不会联网下载。语言切换即时生效，并随游戏设置保存。
+
+## 从源码构建
+
+仓库只包含引擎与工具链，不包含原作的美术、音频、视频、英文剧本，也不附带编译好的 `.cia`。请先准备 Steam 免费原作（AppID `4122860`）。
+
+### 环境要求
+
+- Windows 10/11 与 PowerShell。`pack_cia_win.py` 调用 Windows 原生 `makerom.exe`。
+- Python 3，需安装 Pillow、NumPy、requests；音频和视频烘焙要求 `ffmpeg` 位于 `PATH`。
+- Docker Desktop，以及 `devkitpro/devkitarm:latest` 镜像。
+- 通过 Steam 合法获取的游戏副本。
+
+### 步骤
+
+1. 用 Steam 安装游戏，找到安装目录下的 `game` 文件夹。
+2. 将 `.rpa` 解包，并把脚本 IR 提取到被 Git 忽略的 `raw_steam_assets/`：
+
+   ```powershell
+   python .\tools\rpa_unpack.py --steam-game-dir "D:\Steam\steamapps\common\Z.A.T.O.  I Love the World and Everything In It\game"
+   python .\tools\rpyc_extract.py
+   ```
+
+3. 烘焙资源、交叉编译并打包：
+
+   ```powershell
+   .\scripts\build_all.ps1
+   ```
+
+`build_all.ps1` 会依次烘焙纹理、剧本、Banner 和音频，调用 devkitARM 容器编译，再执行 `scripts/pack_cia_win.py`。产物写入 `dist/`：`zato-3ds.cia` 和 `zato-3ds.3dsx`。
+
+如果只想单独运行容器编译，可使用下面的命令；`docker.exe` 路径请按本机安装位置调整：
+
+```powershell
+& "C:\Program Files\Docker\Docker\resources\bin\docker.exe" run --rm -v "${PWD}:/work" devkitpro/devkitarm:latest bash -lc "sed -i 's/\r$//' /work/scripts/docker_build_3ds.sh && bash /work/scripts/docker_build_3ds.sh"
+python .\scripts\pack_cia_win.py
+```
+
+CIA 必须在 Windows 上打包，因为 `makerom.exe` 是 Windows 程序。文件缺失时，`pack_cia_win.py` 会自动下载，并在打包后校验 ExHeader。
+
+安装时，将 `.3dsx` 复制到 SD 卡的 `/3ds/zato-3ds/`，用 Homebrew Launcher 启动；也可以将 `.cia` 用 FBI 安装。
+
+## 仓库结构
+
+```text
+source_engine/   C++17 引擎、Makefile 与生成的 UI 字符串头文件
+tools/           离线烘焙工具：RPA/RPYC、纹理、剧本、音频、视频与 Banner
+scripts/         一键构建、容器编译、CIA 打包与 ftpd 推送
+translations/    社区中文 zh_cn.json；en.json 在本地生成并被忽略
+assets_native/   Banner、图标与 zato.rsf；生成文件被忽略
+docs/            架构笔记、审计报告和宣传图
+```
+
+`dist/`、本地 `release/`、`translations/en.json` 以及 `assets_native/` 下的生成文件均被 Git 忽略；`assets_native/zato.rsf` 保留在版本控制中。
+
+## 说明
+
+- 主要目标平台为 New 3DS / New 3DS XL，800×240 宽屏与裸眼 3D 视差依赖其视差屏障屏幕。
+- 在 2DS / New 2DS XL（无视差屏障）上，引擎会回退到 400×240，并关闭宽屏与 3D 输出。
+- 菜单、画廊和存档界面按 3DS 双屏重新实现，没有逐像素复刻 Ren'Py 界面。
+- 项目没有联网功能。
+
+## 版权与免责声明
+
+- 原作《Z.A.T.O. // I Love the World and Everything In It》的全部美术、音乐、剧本及相关知识产权归原作者 **FERRY // NOPANAMAMAN** 所有。
+- 本项目是由 **starrim** 制作的第三方非官方技术移植，仅用于 3DS 自制软件开发学习与技术交流，严禁任何商业用途。
+- 本仓库不分发任何受版权保护的原游戏资产，也不提供预编译的 `.cia` 文件。
+- 如版权方认为本项目存在不当或侵权之处，请通过 Issue 或直接联系作者；作者会第一时间配合处理或下架。
+
+`LICENSE` 中的 MIT 许可证仅覆盖本仓库的原创引擎与工具链源码，不覆盖原游戏资产；许可证末尾附有第三方版权排除说明。
+
+## 致谢
+
+- 原作、美术、音乐与剧本：FERRY // NOPANAMAMAN。
+- 原生引擎、工具链与打包：starrim。
+- 简体中文译文：社区贡献者。
+- 构建依赖 devkitPro/devkitARM、libctru、Citro2D、Citro3D、NDSP 与 libjpeg。

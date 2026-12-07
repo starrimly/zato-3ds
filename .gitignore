@@ -1,0 +1,44 @@
+# Build outputs & intermediate caches
+build/
+build-*/
+dist/
+out/
+*.o
+*.d
+*.elf
+*.3dsx
+*.cia
+*.smdh
+*.bnr
+*.t3x
+*.bcwav
+*.bcstm
+*.adp
+
+# Extracted copyrighted/large Steam raw assets (generated locally from Steam install)
+raw_steam_assets/
+baked_romfs/
+romfs/
+tools/linux_bin/
+tools/win_bin/
+
+# Release packaging output
+release/
+
+# Local English script table generated from the Steam release
+translations/en.json
+
+# Copyrighted/generated native assets; keep only the CIA RSF
+assets_native/*
+!assets_native/zato.rsf
+
+# Python & IDE
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.vscode/
+.idea/
+*.log
+.DS_Store
+Thumbs.db
