@@ -15,7 +15,8 @@ namespace zato {
  *   changes, driven by osGetTime() elapsed milliseconds.
  * - Uploads RGBA8 pixels into a 512x256 C3D_Tex via a linear buffer +
  *   GSPGPU_FlushDataCache + C3D_SyncDisplayTransfer (PICA200 hardware path).
- * - Streams the companion 24kHz stereo IMA-ADPCM WAV on its own NDSP channel.
+ * - Streams the companion 24kHz stereo IMA-ADPCM WAV via NDSP channel 2 or
+ *   CSND ring-buffer channels (matching AudioEngine's active backend).
  * - libjpeg is wrapped with a setjmp-based error manager so a single corrupt
  *   frame can never crash the app.
  */
@@ -24,13 +25,11 @@ public:
     VideoPlayer() = default;
     ~VideoPlayer();
 
-    bool open(const char* zvid_path, const char* wav_path, AudioEngine* audio);
+    bool open(const char* zvid_path, const char* wav_path, AudioEngine* audio, bool half_idct = false);
     void update();
     void draw(float sx);
     void close();
 
-    // HOME/合盖休眠补偿：暂停时冻住画面与音频，恢复时平移起始时间轴
-    // 以避免恢复后按挂起时长一次性跳帧。
     void onSuspend();
     void onResume();
 
@@ -39,7 +38,9 @@ public:
 
 private:
     bool decodeFrame(const uint8_t* data, uint32_t size);
+    size_t decodeWavFrames(int16_t* dst_pcm, size_t max_frames);
     bool refillAudio(int idx);
+    bool refillCsndHalf(int half_idx);
     void stopAudio();
 
     // ---- ZVID container ----
@@ -51,12 +52,18 @@ private:
     uint16_t fps_          = 20;
     uint16_t width_        = 400;
     uint16_t height_       = 240;
+    uint16_t tex_w_        = 512;
+    uint16_t tex_h_        = 256;
+    uint16_t dec_w_        = 400;
+    uint16_t dec_h_        = 240;
+    bool     half_idct_    = false;
     uint32_t current_frame_ = 0xFFFFFFFFu;
     bool     playing_      = false;
     float    progress_     = 0.0f;
     u64      start_ms_    = 0;
     uint64_t suspend_ms_  = 0;
     bool     suspended_   = false;
+    uint64_t audio_samples_played_ = 0;
     std::vector<uint8_t> frame_buf_;
     std::vector<uint8_t> row_buf_;
 
@@ -67,8 +74,9 @@ private:
     Tex3DS_SubTexture subtex_{};
     C2D_Image img_{};
 
-    // ---- Audio (own NDSP channel) ----
+    // ---- Audio (NDSP ch2 or CSND fallback) ----
     AudioEngine* audio_ = nullptr;
+    AudioBackendKind audio_backend_ = AudioBackendKind::None;
     FILE*    wav_fp_ = nullptr;
     uint16_t wav_format_     = 1;
     uint16_t wav_channels_    = 2;
@@ -82,6 +90,13 @@ private:
     ndspWaveBuf abufs_[2]{};
     int16_t* audio_mem_ = nullptr;
     std::vector<uint8_t> block_scratch_;
+    std::vector<int16_t> interleave_scratch_;
+    int      csnd_ch_l_ = -1;
+    int      csnd_ch_r_ = -1;
+    u64      csnd_start_tick_ = 0;
+    u64      csnd_suspend_tick_ = 0;
+    int      csnd_last_half_ = 0;
+    int      csnd_drain_halves_ = 0;
 };
 
 } // namespace zato

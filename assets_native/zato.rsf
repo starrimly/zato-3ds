@@ -51,6 +51,7 @@ AccessControlInfo:
   ServiceAccessControl:
    - APT:U
    - cfg:u
+   - csnd:SND
    - dsp::DSP
    - fs:USER
    - gsp::Gpu
@@ -130,6 +131,7 @@ SystemControlInfo:
   StackSize: 0x40000
   Dependency:
     cfg: 0x0004013000001702L
+    csnd: 0x0004013000002702L
     dsp: 0x0004013000001A02L
     gsp: 0x0004013000001C02L
     hid: 0x0004013000001D02L

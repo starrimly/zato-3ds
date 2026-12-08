@@ -3,7 +3,7 @@
 <p align="center">
   <sub>
     An unofficial native C++17 engine for <i>Z.A.T.O. // I Love the World and Everything In It</i><br>
-    on New Nintendo 3DS. No Ren'Py runtime and no emulator.
+    on Nintendo 3DS / 2DS (Old &amp; New 3DS Enhanced). No Ren'Py runtime and no emulator.
   </sub>
 </p>
 
@@ -13,10 +13,10 @@
 </p>
 
 <p align="center">
-  <img alt="Platform: New 3DS" src="https://img.shields.io/badge/Platform-New%203DS-A33A3A?style=flat-square">
+  <img alt="Platform: All 6 3DS/2DS Models" src="https://img.shields.io/badge/Platform-Old%20%26%20New%203DS%2F2DS-A33A3A?style=flat-square">
   <img alt="Engine: C++17 and libctru" src="https://img.shields.io/badge/Engine-C%2B%2B17%20%26%20libctru-335C81?style=flat-square">
+  <img alt="Version: v2.0.0" src="https://img.shields.io/badge/Release-v2.0.0-E8D47A?style=flat-square">
   <a href="LICENSE"><img alt="License: MIT (code only)" src="https://img.shields.io/badge/License-MIT%20%28Code%20Only%29-2F6B4F?style=flat-square"></a>
-  <img alt="Original game: Steam freeware" src="https://img.shields.io/badge/Original%20Game-Steam%20Freeware-1B2838?style=flat-square">
 </p>
 
 <p align="center"><img src="docs/assets/promo.png" alt="Z.A.T.O. running on a New Nintendo 3DS" width="92%"></p>
@@ -27,19 +27,29 @@
 
 A Python toolchain does the conversion on the PC. It compiles the game script into `.zbin` bytecode, builds aligned `.zstr` string tables, bakes textures to `.t3x` and encodes audio to IMA-ADPCM. The 3DS only reads the baked formats, so the runtime does no script parsing or asset conversion.
 
+## v2.0 Verified Metrics (`docs/build_metrics.json`)
+
+| Metric | Value | Notes |
+| --- | --- | --- |
+| **Native Codebase** | **7,462 LOC** C++17 + **5,789 LOC** Python | 0 Ren'Py runtime, 18 C++ files + 17 toolchain scripts |
+| **Compiled Script** | **17,514 ops** (`214,319 B`) | 10 chapters, 13 animations, 46 CG gallery entries, 0 missing assets |
+| **Bilingual Localization** | **11,975 / 11,975 (100.0%)** | First-run language selector + instant `[L]` switching |
+| **True Wide & 3D Art** | **96** `800×240` ETC1 BGs/CGs (528 total `.t3x`) | 1:1 physical subpixel wide mode + 4-layer adjustable 3D parallax |
+| **Font Memory Budget** | **4 atlas pages (4.0 MiB RAM)** | 14,411 glyphs across 3 regular + wide tiers (reduced from 9 MiB) |
+| **Audio Architecture** | **NDSP + CSND auto-fallback** | 84 IMA-ADPCM WAVs; plays out-of-the-box even without `dspfirm.cdc` |
+| **Hardware Support** | **All 6 3DS/2DS models** | Single New-3DS-Enhanced CIA (`64MB` Compact / `124MB 804MHz` Full) |
+| **Release Package** | **`138.93 MiB` CIA** / `122,928 B` 3D Banner | Gate 1 binary audit & Gate 2 17,514-op headless VM test passed |
+
 ## Rendering and hardware
 
-- `osSetSpeedupEnable(true)` runs at startup to unlock the New 3DS 804 MHz clock and L2 cache.
-- The top screen defaults to 800×240 wide mode. Text is rendered at a 2:1 glyph scale to use the extra horizontal space.
-- Raising the 3D slider switches the top screen to 400×240 per-eye rendering. The target is rebuilt at the current eye separation, and four parallax layers plus the snow particles move with it.
-- Backgrounds, sprites and UI are baked as ETC1 or ETC1A4 textures (`.t3x`). A background worker on Core1 checks 5–8 dialogue lines ahead and preloads their textures.
+- **All 6 3DS/2DS Models**: Runtime `HardwareProfile` (`APT_CheckNew3DS` + `CFGU_GetSystemModel`) enables `804 MHz` + L2 + 40-slot/20 MiB texture cache on New 3DS/XL/New 2DS XL, and `Compact` 16-slot/8 MiB cache + `libjpeg` 1/2 IDCT video decoding on Old 3DS/XL/2DS.
+- **True 800×240 Wide Mode & 4-Layer 3D**: 96 full-screen backgrounds/CGs are baked at physical `800×240` ETC1 for 1:1 subpixel sharpness in 2D wide mode (and hardware 2× supersampling in 400×240 3D mode). Raising the 3D slider drives 4 adjustable parallax layers (`+3.5 / +0.6 / -1.2..+2.2 / -2.2 × depth_strength`) across gameplay, title screen, and gallery.
+- **Soviet Analog Film UI**: Built from 23 Steam-original GUI assets with 9-slice scaling, luminance-keyed seals, flood-dewhite CRT cassette save slots (`Save v3` with CRC32 & enum validation), an Archive Sub-screen (default), optional Quick Grid, and a pure Bottom-Screen Reader.
 
 ## Audio and video
 
-- BGM, sound effects and the video track are transcoded offline to 24 kHz IMA-ADPCM. The CPU decodes the samples and NDSP plays each stream on its own channel.
-- An `aptHook` handles sleep and lid close: audio and video are suspended, then resumed when the system wakes.
-- The 58-second opening is a 512×256 JPEG sequence. `libjpeg` decodes each frame in software, synchronized with the 24 kHz IMA-ADPCM track.
-- No hardware video decoder is used.
+- **Zero-Mute Dual Backend**: Tries `ndspInit()` first; if `sdmc:/3ds/dspfirm.cdc` is absent, automatically falls back to native `csndInit()` with tiered linear heap allocation so audio works out-of-the-box on every console.
+- **58s Opening Video**: Baseline JPEG sequence decoded by `libjpeg` (full `400×240` on New 3DS, `1/2 IDCT` `200×120` on Old 3DS) synchronized to the 24 kHz IMA-ADPCM audio master clock.
 
 ## Reading and controls
 

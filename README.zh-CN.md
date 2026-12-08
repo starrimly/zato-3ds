@@ -2,8 +2,8 @@
 
 <p align="center">
   <sub>
-    《Z.A.T.O. // I Love the World and Everything In It》的 New Nintendo 3DS 非官方原生引擎移植<br>
-    不使用 Ren'Py 运行时，也不经过模拟器
+    《Z.A.T.O. // I Love the World and Everything In It》的 Nintendo 3DS / 2DS 全系列非官方原生引擎移植<br>
+    C++17 原生自研（New 3DS 增强型单包），不使用 Ren'Py 运行时，也不经过模拟器
   </sub>
 </p>
 
@@ -13,10 +13,10 @@
 </p>
 
 <p align="center">
-  <img alt="平台：New 3DS" src="https://img.shields.io/badge/Platform-New%203DS-A33A3A?style=flat-square">
+  <img alt="平台：全系 6 机种 3DS/2DS" src="https://img.shields.io/badge/Platform-Old%20%26%20New%203DS%2F2DS-A33A3A?style=flat-square">
   <img alt="引擎：C++17 与 libctru" src="https://img.shields.io/badge/Engine-C%2B%2B17%20%26%20libctru-335C81?style=flat-square">
+  <img alt="版本：v2.0.0" src="https://img.shields.io/badge/Release-v2.0.0-E8D47A?style=flat-square">
   <a href="LICENSE"><img alt="许可证：MIT，仅限代码" src="https://img.shields.io/badge/License-MIT%20%28Code%20Only%29-2F6B4F?style=flat-square"></a>
-  <img alt="原作：Steam 免费发布" src="https://img.shields.io/badge/Original%20Game-Steam%20Freeware-1B2838?style=flat-square">
 </p>
 
 <p align="center"><img src="docs/assets/promo.png" alt="在新 Nintendo 3DS 上运行的 Z.A.T.O." width="92%"></p>
@@ -27,19 +27,29 @@
 
 转换在 PC 上离线完成。Python 工具链将剧本编译为 `.zbin` 字节码，生成逐句对齐的 `.zstr` 字符串表，把纹理烘焙成 `.t3x`，并将音频转码为 IMA-ADPCM。3DS 运行时只读取这些烘焙结果，不解析原始脚本，也不做资源格式转换。
 
+## v2.0 机器实测账本（`docs/build_metrics.json`）
+
+| 维度 | 实测指标 | 说明 |
+| --- | --- | --- |
+| **自研引擎规模** | **7,462 行** C++17 + **5,789 行** Python | 零 Ren'Py 运行时，18 个 C++ 文件 + 17 个离线工具 |
+| **剧本字节码** | **17,514 条指令**（`214,319 B`） | 10 章节、13 段动画、46 张 CG 画廊、0 缺失资产 |
+| **双语汉化覆盖** | **11,975 / 11,975（100.0%）** | 首次启动语言初选屏 + 游戏中 `L` 键零延迟切换 |
+| **真宽屏与 3D** | **96 张** `800×240` ETC1 全屏底图（共 528 张 `.t3x`） | 宽屏 1:1 物理子像素直出 + 4 层可调裸眼 3D 视差 |
+| **字库常驻内存** | **4 页图集（4.0 MiB A8）** | 14,411 个字形（从 9 MiB 减半释放 5 MiB+ 内存） |
+| **零静音双音频** | **NDSP 主通道 + CSND 自动回退** | 84 个 24kHz IMA-ADPCM 音频，缺 `dspfirm.cdc` 照样出声 |
+| **全系机种兼容** | **全系列 6 机种单包通吃** | Old 3DS/XL/2DS（64MB Compact 档）+ New 3DS/XL/2DS XL（804MHz Full 档） |
+| **打包与门禁** | **`138.93 MiB` CIA** / `122,928 B` 3D Banner | Gate 1 二进制门禁 & Gate 2 全 17,514 指令无头压测通过 |
+
 ## 渲染与硬件
 
-- 启动时调用 `osSetSpeedupEnable(true)`，解锁 New 3DS 的 804 MHz 主频与 L2 缓存。
-- 上屏默认使用 800×240 宽屏模式。文字按 2:1 字形比例渲染，利用多出的横向像素。
-- 推动 3D 滑块后，上屏切换为 400×240 双眼画面。引擎按当前眼间距重建渲染目标，四层视差与雪花粒子随之移动。
-- 背景、立绘和 UI 烘焙为 ETC1 或 ETC1A4 压缩纹理（`.t3x`）。Core1 上的后台线程会向前检查 5–8 句对话，并预加载对应纹理。
+- **全系 6 机种自适应分级**：启动期通过 `APT_CheckNew3DS` 与 `CFGU_GetSystemModel` 构建 `HardwareProfile`，New 3DS/XL/New 2DS XL 解锁 804 MHz / L2 与 40 槽 20 MiB 纹理缓存；Old 3DS/XL/2DS 自动启用 `Compact` 16 槽 8 MiB 缓存、150 粒子预算与 `libjpeg` 1/2 IDCT 视频快解。
+- **真 800×240 宽屏与 4 层可调 3D**：96 张 16:9 全屏背景与 CG 按物理 `800×240` ETC1 烘焙，宽屏模式下 1:1 锐利直出，400×240 模式下由 GPU 硬件 2× 超采样抗锯齿；推上 3D 滑块在正片、标题与画廊同步呈现 4 层立体景深（支持柔和/标准/深邃 3 档调节）。
+- **苏联模拟胶片双屏 UI**：接入 23 张原作 GUI 资产与九宫格拉伸，采用暖琥珀金 `#E8D47A` + 苏联暗红 `#9E2A2B` 配色、亮度抠底章节印章、去白边 CRT 磁带存档槽（Save v3 含 CRC32 与枚举校验），提供默认苏联档案副屏、可选快捷面板与下屏纯净阅读器。
 
 ## 音频与视频
 
-- BGM、音效和视频音轨离线转码为 24 kHz IMA-ADPCM。CPU 解码采样后，由 NDSP 分通道播放。
-- `aptHook` 处理休眠与合盖：暂停音频和视频，系统唤醒后再恢复。
-- 58 秒片头保存为 512×256 JPEG 序列，由 `libjpeg` 逐帧软解，并与 24 kHz IMA-ADPCM 音轨同步播放。
-- 全程没有使用硬件视频解码。
+- **NDSP + CSND 零静音双后端**：优先初始化 `ndspInit()`；若实机未导出 `sdmc:/3ds/dspfirm.cdc`，自动无缝回退到原生 `csndInit()` 并在线性堆受限时阶梯降级 SFX 槽位，开箱即响。
+- **58 秒片头视频**：`libjpeg` 软解 MJPEG（New 3DS 全解 `400×240`，Old 3DS 原生 `1/2 IDCT` `200×120`），以 24 kHz IMA-ADPCM 音频采样为主时钟自动跳帧保同步。
 
 ## 阅读与操作
 

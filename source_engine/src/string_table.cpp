@@ -20,14 +20,22 @@ bool StringTable::loadFromFile(const char* path) {
     entries.reserve(count);
     for (uint32_t i = 0; i < count; ++i) {
         uint32_t len = 0;
-        if (off + 4 > buf.size()) break;
+        if (off + 4 > buf.size()) {
+            logLine("[zstr] truncated string header at %u/%u (%s)", i, count, path);
+            entries.clear();
+            return false;
+        }
         std::memcpy(&len, buf.data() + off, 4);
         off += 4;
-        if (len > (1u << 20) || off + len > buf.size()) break;
+        if (len > (1u << 20) || off + len > buf.size()) {
+            logLine("[zstr] truncated string payload at %u/%u len=%u (%s)", i, count, len, path);
+            entries.clear();
+            return false;
+        }
         entries.emplace_back(reinterpret_cast<const char*>(buf.data()) + off, len);
         off += len;
     }
-    return true;
+    return entries.size() == count;
 }
 
 const std::string& StringTable::get(uint32_t idx) const {

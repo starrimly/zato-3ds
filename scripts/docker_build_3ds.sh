@@ -98,7 +98,7 @@ if command -v bannertool >/dev/null 2>&1 && command -v makerom >/dev/null 2>&1; 
         -scs "Z.A.T.O." \
         -scl "Z.A.T.O. // 我爱这世界及其万物" \
         -scp "FERRY // NOPANAMAMAN (3DS移植: starrim)" \
-        -f visible,allow3d,savedata,recordusage,new3ds \
+        -f visible,allow3d,savedata,recordusage \
         -r regionfree \
         -i /work/assets_native/icon.png \
         -o /work/dist/icon.smdh
@@ -111,10 +111,10 @@ if command -v bannertool >/dev/null 2>&1 && command -v makerom >/dev/null 2>&1; 
         -elf /work/dist/zato-3ds.elf \
         -icon /work/dist/icon.smdh \
         -banner /work/dist/banner.bnr \
-        -romfs /work/dist/romfs 2>/dev/null; then
+        -romfs /work/dist/romfs; then
         echo "=== [4/4] CIA BUILT SUCCESSFULLY: /work/dist/zato-3ds.cia ==="
     else
-        echo "[NOTE] Container makerom skipped (GLIBC); run scripts/pack_cia_win.py on Windows for CIA."
+        echo "[ERROR] 容器内 makerom 不可用，请在 Windows 宿主机运行 python scripts/pack_cia_win.py" >&2
     fi
 else
     echo "[NOTE] bannertool/makerom unavailable; .3dsx built cleanly at /work/dist/zato-3ds.3dsx"

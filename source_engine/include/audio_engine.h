@@ -5,13 +5,21 @@
 
 namespace zato {
 
+enum class AudioBackendKind : uint8_t {
+    None = 0,
+    Ndsp = 1,
+    Csnd = 2,
+};
+
 /**
- * Hardware-accelerated NDSP streaming BGM + one-shot SFX audio engine.
- * - BGM (channel 0): 24 kHz stereo 4-bit IMA-ADPCM streaming with volume fades
- * - SFX (channels 3..6): 4-voice concurrent IMA-ADPCM / PCM16 pool
- * - Video (channel 2) is owned by VideoPlayer and never touched here
- * - Non-looping BGM finishes cleanly at EOF without underrun inflation
- * - Hooks APT_HookType suspend/resume so sleep/wake never underruns
+ * Dual-backend audio engine (NDSP primary + CSND automatic fallback):
+ * - Primary (NDSP): BGM on channel 0, SFX on channels 3..6, Video on channel 2.
+ * - Fallback (CSND): Used automatically when ndspInit() fails (e.g. missing
+ *   sdmc:/3ds/dspfirm.cdc), streaming decoded PCM16 via ring buffers with zero
+ *   external file requirements.
+ * - Tiered linear heap allocation: always preserves BGM buffer; SFX pool
+ *   gracefully degrades from 4 -> 2 -> 1 slots on memory-constrained Old 3DS.
+ * - Hooks APT suspend/resume so sleep/wake never underruns or desyncs.
  */
 class AudioEngine {
 public:
@@ -19,11 +27,18 @@ public:
     void shutdown();
     void update();
 
+    AudioBackendKind backendKind() const { return backend_; }
+    bool isAudioAvailable() const { return backend_ != AudioBackendKind::None; }
+    const char* backendName() const;
+    int csndVideoChL() const { return csnd_vid_ch_l_; }
+    int csndVideoChR() const { return csnd_vid_ch_r_; }
+    int sfxSlotCount() const { return sfx_slot_count_; }
+
     void setManifest(std::vector<std::string> manifest);
     const std::string& trackName(uint32_t audio_id) const;
     uint32_t currentMusic() const { return current_bgm_; }
 
-    void playMusic(uint32_t audio_id, uint32_t fade_ms = 500, bool loop = true);
+    bool playMusic(uint32_t audio_id, uint32_t fade_ms = 500, bool loop = true);
     void stopMusic(uint32_t fade_ms = 500);
     void playSound(uint32_t audio_id);
     void stopSound(uint32_t fade_ms = 0);
@@ -39,9 +54,12 @@ public:
     uint32_t getUnderrunCount() const { return underrun_count_; }
 
 private:
+    bool initNdsp();
+    bool initCsnd();
     void applyMusicVolume();
     void doStopMusic();
 
+    AudioBackendKind backend_ = AudioBackendKind::None;
     bool     initialized_ = false;
     bool     suspended_   = false;
     float    music_vol_   = 0.85f;
@@ -52,6 +70,11 @@ private:
     bool     stop_pending_ = false;
     uint32_t current_bgm_ = 0xFFFFFFFF;
     uint32_t underrun_count_ = 0;
+    int      sfx_slot_count_ = 0;
+    int      csnd_bgm_ch_l_  = -1;
+    int      csnd_bgm_ch_r_  = -1;
+    int      csnd_vid_ch_l_  = -1;
+    int      csnd_vid_ch_r_  = -1;
     std::vector<std::string> manifest_;
 };
 

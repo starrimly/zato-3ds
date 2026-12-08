@@ -30,6 +30,7 @@ public:
     bool load(const char* bin_path, const char* atlas_fmt);
     void shutdown();
     bool ok() const { return !glyphs_.empty() && !sheets_.empty(); }
+    int  pageCount() const { return static_cast<int>(sheets_.size()); }
 
     int   sizeIndex(int px) const;          // exact size, else nearest
     int   pxOf(int size_idx) const;

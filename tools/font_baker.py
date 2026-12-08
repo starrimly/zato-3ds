@@ -50,11 +50,11 @@ CJK_FONTS = [
     Path(r"C:\Windows\Fonts\simhei.ttf"),
 ]
 
-LATIN_SIZES = [12, 14, 16, 20, 24, 28, 32]
-CJK_SIZES = [12, 14, 16, 20, 24, 28]
+LATIN_SIZES = [12, 14, 16, 20]
+CJK_SIZES = [12, 14, 16]
 ATLAS_W = 1024
 ATLAS_H = 1024
-PAD = 4  # glyph padding >= 4px to prevent texture bleed
+PAD = 3  # glyph padding >= 3px to prevent texture bleed while fitting <= 4 atlas pages
 
 # Wide (800x240 top screen) size tiers: baked as true 2:1 physical pixels.
 # Each wide tier at px = 2*base is rasterized at px, keeping horizontal detail
@@ -229,6 +229,7 @@ def main() -> None:
     records = []
     pages = []  # list of (PIL image, Shelf)
     preview_items = []
+    pending_pack = []  # (cp, si, base, ch, adv, xoff, yoff, cw, chh, crop)
 
     def new_page():
         img = Image.new("L", (ATLAS_W, ATLAS_H), 0)
@@ -244,8 +245,12 @@ def main() -> None:
         line_h = asc + desc
         size_meta[si] = (line_h, asc)
         if wide:
-            # Wide tiers carry the full mixed charset (EN subtitles + CJK).
-            cps = sorted(set(latin_cps) | set(cjk_cps))
+            # Wide 14px/16px carry full mixed charset (EN + CJK); wide 12px carries
+            # Latin/punctuation only so total atlas fits cleanly inside <= 4 pages (4 MiB).
+            if base >= 14:
+                cps = sorted(set(latin_cps) | set(cjk_cps))
+            else:
+                cps = latin_cps
         else:
             cps = latin_cps if px in LATIN_SIZES else []
             if px in CJK_SIZES:
@@ -290,15 +295,22 @@ def main() -> None:
             else:
                 crop = tmp.crop(bbox)
             crop = sharpen_alpha(crop)
-            pos = cur_shelf.alloc(cw, chh)
-            while pos is None:
-                cur_img, cur_shelf = new_page()
-                pos = cur_shelf.alloc(cw, chh)
-            ax, ay = pos
-            cur_img.paste(crop, (ax, ay))
-            records.append((cp, si, len(pages) - 1, ax, ay, cw, chh, adv, xoff, yoff))
-            if base in (16, 20) and cp in (0x41, 0x67, 0x4E2D, 0x6587, 0x2192):
-                preview_items.append((ch, base, crop))
+            pending_pack.append((cp, si, base, ch, adv, xoff, yoff, cw, chh, crop))
+
+    # Pack tallest glyphs first across all sizes to minimize shelf waste and fit <= 4 pages.
+    pending_pack.sort(key=lambda item: (-item[8], -item[7]))
+    for cp, si, base, ch, adv, xoff, yoff, cw, chh, crop in pending_pack:
+        pos = cur_shelf.alloc(cw + 1, chh + 1)
+        while pos is None:
+            cur_img, cur_shelf = new_page()
+            pos = cur_shelf.alloc(cw + 1, chh + 1)
+        ax, ay = pos
+        cur_img.paste(crop, (ax, ay))
+        records.append((cp, si, len(pages) - 1, ax, ay, cw, chh, adv, xoff, yoff))
+        if base in (16, 20) and cp in (0x41, 0x67, 0x4E2D, 0x6587, 0x2192):
+            preview_items.append((ch, base, crop))
+
+    assert len(pages) <= 4, f"Font atlas pages={len(pages)} exceeds 4 MiB budget!"
 
     # Write atlases as RGBA (white + alpha) so tex3ds -f a8 picks up coverage.
     for i, (img, _shelf) in enumerate(pages):

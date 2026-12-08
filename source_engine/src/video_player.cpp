@@ -8,10 +8,13 @@ namespace zato {
 
 namespace {
 
-constexpr int VIDEO_CH = 2; // BGM=0 / SFX=1 are owned by AudioEngine
-constexpr size_t VID_BUF_SAMPLES = 16384; // stereo sample frames per NDSP buffer
-constexpr size_t VID_BUF_BYTES   = VID_BUF_SAMPLES * 4;
-constexpr uint32_t TEX_W = 512, TEX_H = 256;
+constexpr int VIDEO_CH = 2; // BGM=0 / SFX=3..6 are owned by AudioEngine
+constexpr size_t VID_BUF_SAMPLES = 16384; // stereo sample frames per NDSP buffer / CSND half-ring
+constexpr size_t VID_BUF_BYTES   = VID_BUF_SAMPLES * 4; // 64 KiB
+constexpr size_t VID_CSND_RING_SAMPLES = VID_BUF_SAMPLES * 2; // 32768 mono samples
+constexpr size_t VID_CSND_RING_BYTES   = VID_CSND_RING_SAMPLES * sizeof(int16_t); // 64 KiB per channel
+// Video texture dimensions are dynamically chosen per hardware tier:
+// Full (New 3DS): 512x256; Compact (Old 3DS, 1/2 IDCT): 256x128.
 
 // Standard IMA-ADPCM step & index tables (4-bit IMA-ADPCM @ 24 kHz)
 constexpr int8_t kIndexTable[16] = {
@@ -130,8 +133,12 @@ VideoPlayer::~VideoPlayer() {
     close();
 }
 
-bool VideoPlayer::open(const char* zvid_path, const char* wav_path, AudioEngine* audio) {
+bool VideoPlayer::open(const char* zvid_path, const char* wav_path, AudioEngine* audio, bool half_idct) {
     close();
+    half_idct_ = half_idct;
+    tex_w_ = half_idct_ ? 256 : 512;
+    tex_h_ = half_idct_ ? 128 : 256;
+    audio_samples_played_ = 0;
 
     // ---- ZVID header + index ----
     vid_fp_ = fopen(zvid_path, "rb");
@@ -168,52 +175,89 @@ bool VideoPlayer::open(const char* zvid_path, const char* wav_path, AudioEngine*
         memcpy(&frame_sz_[i], ent + 4, 4);
     }
 
+    dec_w_ = half_idct_ ? std::max<uint16_t>(1, width_ / 2) : width_;
+    dec_h_ = half_idct_ ? std::max<uint16_t>(1, height_ / 2) : height_;
+    if (dec_w_ > tex_w_ || dec_h_ > tex_h_) {
+        tex_w_ = 512;
+        tex_h_ = 256;
+    }
+
     // ---- GPU resources (verified PICA200 constants) ----
-    if (!C3D_TexInit(&tex_, TEX_W, TEX_H, GPU_RGBA8)) {
+    if (!C3D_TexInit(&tex_, tex_w_, tex_h_, GPU_RGBA8)) {
         fclose(vid_fp_); vid_fp_ = nullptr; frame_off_.clear(); frame_sz_.clear();
         return false;
     }
     tex_init_ = true;
     C3D_TexSetFilter(&tex_, GPU_LINEAR, GPU_LINEAR);
 
-    linear_buf_ = static_cast<uint32_t*>(linearAlloc(TEX_W * TEX_H * 4));
+    const size_t buf_bytes = static_cast<size_t>(tex_w_) * tex_h_ * 4;
+    linear_buf_ = static_cast<uint32_t*>(linearAlloc(buf_bytes));
     if (!linear_buf_) {
         close();
         return false;
     }
-    memset(linear_buf_, 0, TEX_W * TEX_H * 4);
+    memset(linear_buf_, 0, buf_bytes);
 
-    subtex_ = { width_, height_, 0.0f, 1.0f,
-                static_cast<float>(width_) / static_cast<float>(TEX_W),
-                1.0f - (static_cast<float>(height_) / static_cast<float>(TEX_H)) };
+    subtex_ = { dec_w_, dec_h_, 0.0f, 1.0f,
+                static_cast<float>(dec_w_) / static_cast<float>(tex_w_),
+                1.0f - (static_cast<float>(dec_h_) / static_cast<float>(tex_h_)) };
     img_ = { &tex_, &subtex_ };
 
-    row_buf_.resize(static_cast<size_t>(width_) * 3);
+    row_buf_.resize(static_cast<size_t>(dec_w_) * 3 + 16);
     frame_buf_.reserve(64 * 1024);
 
-    // ---- companion audio (24kHz stereo IMA-ADPCM WAV on its own channel) ----
+    // ---- companion audio (NDSP ch2 or CSND fallback; silent if backend==None) ----
     audio_ = audio;
-    if (audio) audio->stopMusic(0); // silence BGM while the intro plays
-    if (wav_path) {
+    audio_backend_ = audio ? audio->backendKind() : AudioBackendKind::None;
+    if (wav_path && audio_backend_ != AudioBackendKind::None) {
         wav_fp_ = fopen(wav_path, "rb");
         if (wav_fp_ && parseWav(wav_fp_, wav_format_, wav_channels_, wav_rate_,
                                 wav_block_align_, wav_data_offset_, wav_data_size_)) {
             fseek(wav_fp_, wav_data_offset_, SEEK_SET);
             audio_mem_ = static_cast<int16_t*>(linearAlloc(2 * VID_BUF_BYTES));
             if (audio_mem_) {
-                wav_ok_ = true;
-                ndspChnSetInterp(VIDEO_CH, NDSP_INTERP_LINEAR);
-                ndspChnSetFormat(VIDEO_CH, wav_channels_ == 2 ? NDSP_FORMAT_STEREO_PCM16
-                                                              : NDSP_FORMAT_MONO_PCM16);
-                ndspChnSetRate(VIDEO_CH, static_cast<float>(wav_rate_));
+                if (audio) audio->stopMusic(0); // stop BGM only after WAV & buffer are ready
                 float vol = audio ? audio->getMusicVolume() : 1.0f;
-                float mix[12] = {0};
-                mix[0] = mix[1] = vol;
-                ndspChnSetMix(VIDEO_CH, mix);
-                refillAudio(0);
-                refillAudio(1);
+                if (audio_backend_ == AudioBackendKind::Ndsp) {
+                    wav_ok_ = true;
+                    ndspChnSetInterp(VIDEO_CH, NDSP_INTERP_LINEAR);
+                    ndspChnSetFormat(VIDEO_CH, wav_channels_ == 2 ? NDSP_FORMAT_STEREO_PCM16
+                                                                  : NDSP_FORMAT_MONO_PCM16);
+                    ndspChnSetRate(VIDEO_CH, static_cast<float>(wav_rate_));
+                    float mix[12] = {0};
+                    mix[0] = mix[1] = vol;
+                    ndspChnSetMix(VIDEO_CH, mix);
+                    refillAudio(0);
+                    refillAudio(1);
+                } else if (audio_backend_ == AudioBackendKind::Csnd) {
+                    csnd_ch_l_ = audio->csndVideoChL();
+                    csnd_ch_r_ = audio->csndVideoChR();
+                    if (csnd_ch_l_ >= 0) {
+                        memset(audio_mem_, 0, 2 * VID_BUF_BYTES);
+                        wav_ok_ = true;
+                        refillCsndHalf(0);
+                        refillCsndHalf(1);
+                        uint8_t* ring_l = reinterpret_cast<uint8_t*>(audio_mem_);
+                        uint8_t* ring_r = ring_l + VID_CSND_RING_BYTES;
+                        u32 flags = SOUND_REPEAT | SOUND_FORMAT_16BIT | SOUND_LINEAR_INTERP;
+                        if (wav_channels_ == 2 && csnd_ch_r_ >= 0) {
+                            csndPlaySound(csnd_ch_l_, flags, wav_rate_, vol, -1.0f,
+                                          ring_l, ring_l, static_cast<u32>(VID_CSND_RING_BYTES));
+                            csndPlaySound(csnd_ch_r_, flags, wav_rate_, vol, +1.0f,
+                                          ring_r, ring_r, static_cast<u32>(VID_CSND_RING_BYTES));
+                        } else {
+                            csndPlaySound(csnd_ch_l_, flags, wav_rate_, vol, 0.0f,
+                                          ring_l, ring_l, static_cast<u32>(VID_CSND_RING_BYTES));
+                        }
+                        csnd_start_tick_ = svcGetSystemTick();
+                        csnd_last_half_ = 0;
+                        csnd_drain_halves_ = 0;
+                    }
+                }
             }
         }
+    } else if (audio && audio->isAudioAvailable()) {
+        audio->stopMusic(0);
     }
 
     start_ms_ = osGetTime();
@@ -223,14 +267,13 @@ bool VideoPlayer::open(const char* zvid_path, const char* wav_path, AudioEngine*
     return true;
 }
 
-bool VideoPlayer::refillAudio(int idx) {
-    if (!wav_fp_ || !audio_mem_ || audio_eos_) return false;
-    int16_t* dst_pcm = audio_mem_ + idx * VID_BUF_SAMPLES * wav_channels_;
+size_t VideoPlayer::decodeWavFrames(int16_t* dst_pcm, size_t max_frames) {
+    if (!wav_fp_ || audio_eos_) return 0;
     size_t total_frames = 0;
 
     if (wav_format_ == 0x0011 && wav_channels_ == 2 && wav_block_align_ >= 8) {
         if (block_scratch_.size() < wav_block_align_) block_scratch_.resize(wav_block_align_);
-        while (total_frames + 1024 <= VID_BUF_SAMPLES) {
+        while (total_frames + 1024 <= max_frames) {
             uint32_t rem = (wav_cursor_ < wav_data_size_) ? (wav_data_size_ - wav_cursor_) : 0;
             if (rem < wav_block_align_) { audio_eos_ = true; break; }
             size_t n = fread(block_scratch_.data(), 1, wav_block_align_, wav_fp_);
@@ -238,11 +281,11 @@ bool VideoPlayer::refillAudio(int idx) {
             wav_cursor_ += static_cast<uint32_t>(n);
             total_frames += decodeStereoImaBlock(
                 block_scratch_.data(), wav_block_align_,
-                dst_pcm + total_frames * 2, VID_BUF_SAMPLES - total_frames);
+                dst_pcm + total_frames * 2, max_frames - total_frames);
         }
     } else {
         uint8_t* dst = reinterpret_cast<uint8_t*>(dst_pcm);
-        size_t want = VID_BUF_SAMPLES * wav_channels_ * sizeof(int16_t);
+        size_t want = max_frames * wav_channels_ * sizeof(int16_t);
         size_t got = 0;
         while (got < want) {
             uint32_t rem = (wav_cursor_ < wav_data_size_) ? (wav_data_size_ - wav_cursor_) : 0;
@@ -253,24 +296,87 @@ bool VideoPlayer::refillAudio(int idx) {
             got += n;
             wav_cursor_ += static_cast<uint32_t>(n);
         }
-        total_frames = got / (wav_channels_ * 2);
+        total_frames = got / (wav_channels_ * sizeof(int16_t));
     }
+    return total_frames;
+}
+
+bool VideoPlayer::refillAudio(int idx) {
+    if (!wav_fp_ || !audio_mem_ || audio_eos_) return false;
+    int16_t* dst_pcm = audio_mem_ + idx * VID_BUF_SAMPLES * wav_channels_;
+    size_t total_frames = decodeWavFrames(dst_pcm, VID_BUF_SAMPLES);
 
     if (total_frames == 0) return false;
     memset(&abufs_[idx], 0, sizeof(ndspWaveBuf));
     abufs_[idx].data_vaddr = dst_pcm;
     abufs_[idx].nsamples = static_cast<u32>(total_frames);
     abufs_[idx].looping = false;
-    DSP_FlushDataCache(dst_pcm, total_frames * wav_channels_ * 2);
+    DSP_FlushDataCache(dst_pcm, total_frames * wav_channels_ * sizeof(int16_t));
     ndspChnWaveBufAdd(VIDEO_CH, &abufs_[idx]);
     return true;
+}
+
+bool VideoPlayer::refillCsndHalf(int half_idx) {
+    if (!audio_mem_) return false;
+    int16_t* ring_l = audio_mem_;
+    int16_t* ring_r = reinterpret_cast<int16_t*>(reinterpret_cast<uint8_t*>(audio_mem_) + VID_CSND_RING_BYTES);
+    int16_t* dst_l = ring_l + half_idx * VID_BUF_SAMPLES;
+    int16_t* dst_r = ring_r + half_idx * VID_BUF_SAMPLES;
+    bool stereo_ch = (wav_channels_ == 2 && csnd_ch_r_ >= 0);
+
+    size_t total_frames = 0;
+    if (!audio_eos_ && wav_fp_) {
+        if (wav_channels_ == 2) {
+            if (interleave_scratch_.size() < VID_BUF_SAMPLES * 2) {
+                interleave_scratch_.resize(VID_BUF_SAMPLES * 2);
+            }
+            total_frames = decodeWavFrames(interleave_scratch_.data(), VID_BUF_SAMPLES);
+            if (stereo_ch) {
+                for (size_t i = 0; i < total_frames; ++i) {
+                    dst_l[i] = interleave_scratch_[i * 2 + 0];
+                    dst_r[i] = interleave_scratch_[i * 2 + 1];
+                }
+            } else {
+                for (size_t i = 0; i < total_frames; ++i) {
+                    int32_t mix = (static_cast<int32_t>(interleave_scratch_[i * 2 + 0]) +
+                                   static_cast<int32_t>(interleave_scratch_[i * 2 + 1])) >> 1;
+                    dst_l[i] = static_cast<int16_t>(mix);
+                }
+            }
+        } else {
+            total_frames = decodeWavFrames(dst_l, VID_BUF_SAMPLES);
+        }
+    }
+
+    if (total_frames < VID_BUF_SAMPLES) {
+        size_t rem = VID_BUF_SAMPLES - total_frames;
+        memset(dst_l + total_frames, 0, rem * sizeof(int16_t));
+        if (stereo_ch) {
+            memset(dst_r + total_frames, 0, rem * sizeof(int16_t));
+        }
+    }
+
+    CSND_FlushDataCache(dst_l, VID_BUF_SAMPLES * sizeof(int16_t));
+    if (stereo_ch) {
+        CSND_FlushDataCache(dst_r, VID_BUF_SAMPLES * sizeof(int16_t));
+    }
+    return total_frames > 0;
 }
 
 void VideoPlayer::onSuspend() {
     if (playing_ && !suspended_) {
         suspended_ = true;
         suspend_ms_ = osGetTime();
-        if (wav_ok_) ndspChnSetPaused(VIDEO_CH, true);
+        if (wav_ok_) {
+            if (audio_backend_ == AudioBackendKind::Ndsp) {
+                ndspChnSetPaused(VIDEO_CH, true);
+            } else if (audio_backend_ == AudioBackendKind::Csnd) {
+                csnd_suspend_tick_ = svcGetSystemTick();
+                if (csnd_ch_l_ >= 0) CSND_SetPlayState(static_cast<u32>(csnd_ch_l_), 0);
+                if (wav_channels_ == 2 && csnd_ch_r_ >= 0) CSND_SetPlayState(static_cast<u32>(csnd_ch_r_), 0);
+                csndExecCmds(true);
+            }
+        }
     }
 }
 
@@ -279,7 +385,17 @@ void VideoPlayer::onResume() {
         uint64_t now = osGetTime();
         if (now > suspend_ms_) start_ms_ += (now - suspend_ms_);
         suspended_ = false;
-        if (wav_ok_) ndspChnSetPaused(VIDEO_CH, false);
+        if (wav_ok_) {
+            if (audio_backend_ == AudioBackendKind::Ndsp) {
+                ndspChnSetPaused(VIDEO_CH, false);
+            } else if (audio_backend_ == AudioBackendKind::Csnd) {
+                u64 now_tick = svcGetSystemTick();
+                if (now_tick > csnd_suspend_tick_) csnd_start_tick_ += (now_tick - csnd_suspend_tick_);
+                if (csnd_ch_l_ >= 0) CSND_SetPlayState(static_cast<u32>(csnd_ch_l_), 1);
+                if (wav_channels_ == 2 && csnd_ch_r_ >= 0) CSND_SetPlayState(static_cast<u32>(csnd_ch_r_), 1);
+                csndExecCmds(true);
+            }
+        }
     }
 }
 
@@ -288,25 +404,59 @@ void VideoPlayer::update() {
     if (suspended_) return;
 
     u64 elapsed = osGetTime() - start_ms_;
-    progress_ = (duration_ms_ > 0)
-        ? std::min(1.0f, static_cast<float>(elapsed) / static_cast<float>(duration_ms_))
-        : 1.0f;
 
-    // Keep the audio stream fed until the WAV is exhausted.
-    if (wav_ok_ && !audio_eos_) {
-        for (int i = 0; i < 2; ++i) {
-            if (abufs_[i].status == NDSP_WBUF_DONE) refillAudio(i);
+    // Keep the audio stream fed until the WAV is exhausted and track audio master clock.
+    u64 audio_elapsed_ms = elapsed;
+    if (wav_ok_) {
+        if (audio_backend_ == AudioBackendKind::Ndsp) {
+            for (int i = 0; i < 2; ++i) {
+                if (abufs_[i].status == NDSP_WBUF_DONE) {
+                    audio_samples_played_ += abufs_[i].nsamples;
+                    if (!audio_eos_) refillAudio(i);
+                }
+            }
+            if (wav_rate_ > 0) {
+                audio_elapsed_ms = (audio_samples_played_ * 1000u) / wav_rate_;
+                // Blend/clamp within 250ms of wall clock so startup buffer prefill doesn't lag video.
+                if (elapsed > audio_elapsed_ms + 250) audio_elapsed_ms = elapsed;
+            }
+        } else if (audio_backend_ == AudioBackendKind::Csnd) {
+            u64 now_tick = svcGetSystemTick();
+            u64 elapsed_ticks = (now_tick >= csnd_start_tick_) ? (now_tick - csnd_start_tick_) : 0;
+            u64 played_samples = (elapsed_ticks * static_cast<u64>(wav_rate_)) / SYSCLOCK_ARM11;
+            if (wav_rate_ > 0) {
+                audio_elapsed_ms = (played_samples * 1000u) / wav_rate_;
+            }
+            int cur_half = static_cast<int>((played_samples / VID_BUF_SAMPLES) & 1u);
+            if (cur_half != csnd_last_half_) {
+                int finished_half = csnd_last_half_;
+                csnd_last_half_ = cur_half;
+                if (!audio_eos_) {
+                    refillCsndHalf(finished_half);
+                } else {
+                    refillCsndHalf(finished_half);
+                    csnd_drain_halves_++;
+                    if (csnd_drain_halves_ >= 2) {
+                        stopAudio();
+                        wav_ok_ = false;
+                    }
+                }
+            }
         }
     }
 
-    if (elapsed >= duration_ms_ || duration_ms_ == 0) {
+    progress_ = (duration_ms_ > 0)
+        ? std::min(1.0f, static_cast<float>(audio_elapsed_ms) / static_cast<float>(duration_ms_))
+        : 1.0f;
+
+    if (audio_elapsed_ms >= duration_ms_ || duration_ms_ == 0) {
         playing_ = false;
         stopAudio();
         return;
     }
 
-    // Precise frame number from elapsed wall-clock time; decode only on change.
-    uint32_t frame = static_cast<uint32_t>((elapsed * fps_) / 1000u);
+    // Master-clock frame number; automatically skips intermediate frames if decoding falls behind.
+    uint32_t frame = static_cast<uint32_t>((audio_elapsed_ms * fps_) / 1000u);
     if (frame >= frame_count_) frame = frame_count_ - 1;
     if (frame == current_frame_) return;
     current_frame_ = frame;
@@ -327,13 +477,11 @@ bool VideoPlayer::decodeFrame(const uint8_t* data, uint32_t size) {
     JpegErrorMgr jerr;
     cinfo.err = jpeg_std_error(&jerr.pub);
     jerr.pub.error_exit = jpegErrorExit;
-    // libjpeg defaults print to stderr and may block on a slow/absent debug
-    // console; silence both hooks so a bad frame can never stall the player.
     jerr.pub.output_message = [](j_common_ptr) {};
     jerr.pub.emit_message = [](j_common_ptr, int) {};
     if (setjmp(jerr.jmp)) {
         jpeg_destroy_decompress(&cinfo);
-        return false; // corrupt frame: keep showing the previous one
+        return false;
     }
 
     jpeg_create_decompress(&cinfo);
@@ -343,21 +491,31 @@ bool VideoPlayer::decodeFrame(const uint8_t* data, uint32_t size) {
         return false;
     }
     cinfo.out_color_space = JCS_RGB;
+    if (half_idct_) {
+        cinfo.scale_num = 1;
+        cinfo.scale_denom = 2;
+        cinfo.dct_method = JDCT_IFAST;
+    }
     jpeg_start_decompress(&cinfo);
 
-    if (cinfo.output_width != width_ || cinfo.output_height != height_ ||
+    const uint32_t out_w = cinfo.output_width;
+    const uint32_t out_h = cinfo.output_height;
+    if (out_w == 0 || out_h == 0 || out_w > tex_w_ || out_h > tex_h_ ||
         cinfo.output_components != 3) {
         jpeg_destroy_decompress(&cinfo);
         return false;
     }
+    if (row_buf_.size() < static_cast<size_t>(out_w) * 3) {
+        row_buf_.resize(static_cast<size_t>(out_w) * 3);
+    }
 
-    while (cinfo.output_scanline < cinfo.output_height) {
+    while (cinfo.output_scanline < out_h) {
         JSAMPROW rp = row_buf_.data();
         jpeg_read_scanlines(&cinfo, &rp, 1);
         uint32_t y = cinfo.output_scanline - 1;
         const uint8_t* px = row_buf_.data();
-        uint32_t stride = TEX_W; // 512
-        for (uint32_t x = 0; x < width_; ++x) {
+        uint32_t stride = tex_w_;
+        for (uint32_t x = 0; x < out_w; ++x) {
             uint8_t r = px[x * 3 + 0];
             uint8_t g = px[x * 3 + 1];
             uint8_t b = px[x * 3 + 2];
@@ -369,11 +527,10 @@ bool VideoPlayer::decodeFrame(const uint8_t* data, uint32_t size) {
     jpeg_finish_decompress(&cinfo);
     jpeg_destroy_decompress(&cinfo);
 
-    // Hardware upload: linear buffer -> tiled RGBA8 texture via the PICA200.
-    GSPGPU_FlushDataCache(linear_buf_, TEX_W * TEX_H * 4);
+    GSPGPU_FlushDataCache(linear_buf_, static_cast<size_t>(tex_w_) * tex_h_ * 4);
     C3D_SyncDisplayTransfer(
-        reinterpret_cast<u32*>(linear_buf_), GX_BUFFER_DIM(TEX_W, TEX_H),
-        reinterpret_cast<u32*>(tex_.data),    GX_BUFFER_DIM(TEX_W, TEX_H),
+        reinterpret_cast<u32*>(linear_buf_), GX_BUFFER_DIM(tex_w_, tex_h_),
+        reinterpret_cast<u32*>(tex_.data),    GX_BUFFER_DIM(tex_w_, tex_h_),
         GX_TRANSFER_FLIP_VERT(1) | GX_TRANSFER_OUT_TILED(1) | GX_TRANSFER_RAW_COPY(0) |
         GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) |
         GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGBA8) |
@@ -383,15 +540,20 @@ bool VideoPlayer::decodeFrame(const uint8_t* data, uint32_t size) {
 
 void VideoPlayer::draw(float /*sx*/) {
     if (!tex_init_ || current_frame_ == 0xFFFFFFFFu) return;
-    // citro2d maps both 400x240 and 800x240 wide targets onto 0..400 logical X,
-    // so never double scale_x horizontally in wide mode.
-    float scale_x = 400.0f / static_cast<float>(width_);
-    float scale_y = 240.0f / static_cast<float>(height_);
+    float scale_x = 400.0f / static_cast<float>(dec_w_);
+    float scale_y = 240.0f / static_cast<float>(dec_h_);
     C2D_DrawImageAt(img_, 0.0f, 0.0f, 0.5f, nullptr, scale_x, scale_y);
 }
 
 void VideoPlayer::stopAudio() {
-    if (wav_ok_) ndspChnWaveBufClear(VIDEO_CH);
+    if (!wav_ok_) return;
+    if (audio_backend_ == AudioBackendKind::Ndsp) {
+        ndspChnWaveBufClear(VIDEO_CH);
+    } else if (audio_backend_ == AudioBackendKind::Csnd) {
+        if (csnd_ch_l_ >= 0) CSND_SetPlayStateR(static_cast<u32>(csnd_ch_l_), 0);
+        if (csnd_ch_r_ >= 0) CSND_SetPlayStateR(static_cast<u32>(csnd_ch_r_), 0);
+        csndExecCmds(true);
+    }
 }
 
 void VideoPlayer::close() {
@@ -407,6 +569,7 @@ void VideoPlayer::close() {
     frame_buf_.clear();
     row_buf_.clear();
     block_scratch_.clear();
+    interleave_scratch_.clear();
     memset(abufs_, 0, sizeof(abufs_));
 
     frame_count_ = 0;
@@ -419,6 +582,10 @@ void VideoPlayer::close() {
     suspended_ = false;
     progress_ = 0.0f;
     audio_ = nullptr;
+    audio_backend_ = AudioBackendKind::None;
+    csnd_ch_l_ = -1;
+    csnd_ch_r_ = -1;
+    csnd_drain_halves_ = 0;
 }
 
 } // namespace zato

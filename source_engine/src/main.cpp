@@ -1,4 +1,5 @@
 #include "audio_engine.h"
+#include "hardware_profile.h"
 #include "renderer.h"
 #include "script_vm.h"
 #include "ui_strings.h"
@@ -36,16 +37,21 @@ void logBootStep(const char* msg) {
 }
 
 void writeAuditLog(const zato::RenderState& st, const zato::UiState& ui,
-                   const zato::AudioEngine& audio) {
+                   const zato::AudioEngine& audio, const zato::Renderer& renderer) {
     ensureLogDir();
     FILE* f = fopen("sdmc:/3ds/zato-3ds/audit_log.txt", "a");
     if (!f) return;
     fprintf(f,
             "[ZATO-3DS] mode=%d chapter=%s bgm=%s fps=%.1f frame_ms=%.2f "
-            "lang=%d audio_underruns=%lu music_vol=%.2f sound_vol=%.2f\n",
+            "p50=%.2f p95=%.2f p99=%.2f tex_hit=%.1f%% tex_mb=%.2f "
+            "lang=%d backend=%s audio_underruns=%lu music_vol=%.2f sound_vol=%.2f\n",
             static_cast<int>(ui.mode), st.current_chapter.c_str(),
             st.current_bgm_name.c_str(), st.fps, st.frame_ms,
+            st.frame_p50_ms, st.frame_p95_ms, st.frame_p99_ms,
+            renderer.cacheHitRate(),
+            static_cast<float>(renderer.cacheBytes()) / (1024.0f * 1024.0f),
             static_cast<int>(st.lang_mode),
+            audio.backendName(),
             static_cast<unsigned long>(audio.getUnderrunCount()),
             audio.getMusicVolume(), audio.getSoundVolume());
     fclose(f);
@@ -88,18 +94,24 @@ void applySettingsCursor(zato::RenderState& st, zato::AudioEngine& audio,
                                ? zato::SubtitleDock::BOTTOM_SCREEN
                                : zato::SubtitleDock::TOP_SCREEN;
     } else if (st.menu_cursor == 2) {
+        st.bottom_style = (st.bottom_style == 0) ? 1 : 0;
+    } else if (st.menu_cursor == 3) {
+        st.font_size = (st.font_size == 0) ? 1 : 0;
+    } else if (st.menu_cursor == 4) {
+        st.depth_level = static_cast<uint8_t>((st.depth_level + 3 + dir) % 3);
+        st.stereo_depth = (st.depth_level == 0) ? 0.6f : (st.depth_level == 2 ? 1.35f : 1.0f);
+    } else if (st.menu_cursor == 5) {
+        st.screen_mode = (st.screen_mode == 0) ? 1 : 0;
+        renderer.applyConfig(st);
+    } else if (st.menu_cursor == 6) {
         audio.setMusicVolume(audio.getMusicVolume() + dir * 0.1f);
         st.music_vol = audio.getMusicVolume();
-    } else if (st.menu_cursor == 3) {
+    } else if (st.menu_cursor == 7) {
         audio.setSoundVolume(audio.getSoundVolume() + dir * 0.1f);
         st.sound_vol = audio.getSoundVolume();
-    } else if (st.menu_cursor == 4) {
+    } else if (st.menu_cursor == 8) {
         constexpr float kAutoMin = 0.2f, kAutoMax = 5.0f;
         st.auto_delay = std::clamp(st.auto_delay + dir * 0.1f, kAutoMin, kAutoMax);
-    } else if (st.menu_cursor == 5) {
-        // Row 5: 0 Auto <-> 1 Lock Wide 2D.
-        st.screen_mode = (st.screen_mode == 0) ? 1 : 0;
-        renderer.setWideMode(st.screen_mode == 1);
     }
     vm.saveSettings();
 }
@@ -132,10 +144,17 @@ void syncGallerySelection(zato::UiState& ui, const zato::ScriptVM& vm) {
 } // namespace
 
 int main(int /*argc*/, char* /*argv*/[]) {
-    osSetSpeedupEnable(true);
+    const zato::HardwareProfile hw = zato::HardwareProfile::detect();
+    if (hw.is_new_3ds) osSetSpeedupEnable(true);
     zato::logInit();
     ensureLogDir();
-    logBootStep("start");
+    {
+        char hwmsg[96];
+        snprintf(hwmsg, sizeof(hwmsg), "start hw=%s n3ds=%d wide=%d 3d=%d",
+                 hw.modelName(), hw.is_new_3ds ? 1 : 0,
+                 hw.supports_wide ? 1 : 0, hw.supports_3d ? 1 : 0);
+        logBootStep(hwmsg);
+    }
     Result rc = romfsInit();
     if (R_FAILED(rc)) {
         char rcmsg[48];
@@ -160,14 +179,18 @@ int main(int /*argc*/, char* /*argv*/[]) {
     for (int i = 0; i < 13; ++i) slots[i].exists = false;
 
     if (!audio.init()) {
-        logBootStep("audio.init FAILED");
+        logBootStep("audio.init FAILED (no NDSP/CSND)");
     } else {
-        logBootStep("audio.init ok");
+        char amsg[64];
+        snprintf(amsg, sizeof(amsg), "audio.init ok backend=%s sfx_slots=%d",
+                 audio.backendName(), audio.sfxSlotCount());
+        logBootStep(amsg);
     }
+    ui.audio_unavailable = !audio.isAudioAvailable();
     g_audio_ptr = &audio;
     aptHook(&g_apt_cookie, aptHookCallback, nullptr);
 
-    if (!renderer.init(&ui_text)) {
+    if (!renderer.init(&ui_text, hw)) {
         logBootStep("renderer.init FAILED");
     } else {
         logBootStep("renderer.init ok");
@@ -180,18 +203,35 @@ int main(int /*argc*/, char* /*argv*/[]) {
     st.video_player = &video_player;
     st.music_vol = audio.getMusicVolume();
     st.sound_vol = audio.getSoundVolume();
+    st.audio_backend_name = audio.backendName();
+    st.audio_is_csnd = (audio.backendKind() == zato::AudioBackendKind::Csnd);
+    st.audio_underruns = audio.getUnderrunCount();
+    renderer.applyConfig(st);
     ui.has_save = vm.hasAnySave();
     for (int i = 0; i < 13; ++i) slots[i] = vm.slotInfo(i);
 
-    // T05: original 58s intro movie (romfs:/vid/intro.zvid + intro_vid.wav).
+    auto startIntroOrTitle = [&]() {
+        if (video_player.open("romfs:/vid/intro.zvid", "romfs:/snd/intro_vid.wav", &audio, hw.videoHalfIdct())) {
+            ui.mode = zato::AppMode::Movie;
+            logBootStep("intro video open ok");
+        } else {
+            ui.mode = zato::AppMode::Title;
+            logBootStep("intro video open FAILED -> Title");
+        }
+    };
+
     renderer.clearBootBuffers();
-    if (video_player.open("romfs:/vid/intro.zvid", "romfs:/snd/intro_vid.wav", &audio)) {
-        ui.mode = zato::AppMode::Movie;
-        logBootStep("intro video open ok");
+    if (!vm.hasSettingsFile()) {
+        ui.mode = zato::AppMode::FirstLangSetup;
+        ui.first_lang_cursor = 1; // default highlight: Bilingual
+        logBootStep("first run -> FirstLangSetup");
     } else {
-        ui.mode = zato::AppMode::Title;
-        logBootStep("intro video open FAILED -> Title");
+        startIntroOrTitle();
     }
+
+    float frame_hist[120] = {0};
+    int   frame_hist_n = 0;
+    int   frame_hist_idx = 0;
 
     u64 last_tick = svcGetSystemTick();
     uint32_t frame_counter = 0;
@@ -212,6 +252,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
     float       log_sv = -1.0f;
     float       log_auto = -1.0f;
     zato::AppMode prev_mode = ui.mode;
+    zato::TitleOverlay prev_title_overlay = ui.title_overlay;
     bool prev_menu = false;
     bool prev_backlog = false;
 
@@ -249,6 +290,18 @@ int main(int /*argc*/, char* /*argv*/[]) {
         }
         st.fps = 0.9f * st.fps + 0.1f * (1.0f / dt);
         st.frame_ms = dt * 1000.0f;
+        st.audio_underruns = audio.getUnderrunCount();
+        frame_hist[frame_hist_idx] = st.frame_ms;
+        frame_hist_idx = (frame_hist_idx + 1) % 120;
+        if (frame_hist_n < 120) ++frame_hist_n;
+        if ((frame_counter % 30) == 0 && frame_hist_n > 0) {
+            float sorted[120];
+            memcpy(sorted, frame_hist, static_cast<size_t>(frame_hist_n) * sizeof(float));
+            std::sort(sorted, sorted + frame_hist_n);
+            st.frame_p50_ms = sorted[(frame_hist_n * 50) / 100];
+            st.frame_p95_ms = sorted[std::min(frame_hist_n - 1, (frame_hist_n * 95) / 100)];
+            st.frame_p99_ms = sorted[std::min(frame_hist_n - 1, (frame_hist_n * 99) / 100)];
+        }
         st.peek_zh_held = (!st.show_menu && ui.mode == zato::AppMode::Game &&
                            (kHeld & KEY_R) != 0);
 
@@ -280,7 +333,88 @@ int main(int /*argc*/, char* /*argv*/[]) {
             break;
         }
 
+        case zato::AppMode::FirstLangSetup: {
+            if (kDown & KEY_DUP)   ui.first_lang_cursor = (ui.first_lang_cursor + 2) % 3;
+            if (kDown & KEY_DDOWN) ui.first_lang_cursor = (ui.first_lang_cursor + 1) % 3;
+            if (touch_act >= zato::TA_FIRST_LANG0 && touch_act <= zato::TA_FIRST_LANG2) {
+                ui.first_lang_cursor = static_cast<int>(touch_act - zato::TA_FIRST_LANG0);
+                kDown |= KEY_A;
+            }
+            if (kDown & (KEY_A | KEY_START)) {
+                st.lang_mode = static_cast<zato::LangMode>(std::clamp(ui.first_lang_cursor, 0, 2));
+                vm.saveSettings();
+                startIntroOrTitle();
+            }
+            break;
+        }
+
         case zato::AppMode::Title: {
+            if (ui.title_overlay == zato::TitleOverlay::Diagnostics) {
+                if ((kDown & KEY_B) || (kDown & KEY_START) || touch_act == zato::TA_MENU_BACK) {
+                    ui.title_overlay = zato::TitleOverlay::Settings;
+                }
+                break;
+            }
+            if (ui.title_overlay == zato::TitleOverlay::Settings) {
+                const int n = zato::Renderer::kSettingsItemCount;
+                if ((kDown & KEY_B) || (kDown & KEY_START) || touch_act == zato::TA_MENU_BACK) {
+                    ui.title_overlay = zato::TitleOverlay::None;
+                } else if (touch_act >= zato::TA_ROW0) {
+                    int srow = static_cast<int>(
+                        (static_cast<float>(touch_y) - zato::Renderer::kSettingsStartY) /
+                        zato::Renderer::kSettingsRowH);
+                    if (srow >= 0 && srow < n) {
+                        st.menu_cursor = srow;
+                        if (srow == n - 1) {
+                            ui.title_overlay = zato::TitleOverlay::Diagnostics;
+                        } else {
+                            int dir = (touch_x < 148.0f) ? -1 : 1;
+                            applySettingsCursor(st, audio, renderer, vm, dir);
+                        }
+                    }
+                } else {
+                    if (kDown & KEY_DUP)   st.menu_cursor = (st.menu_cursor + n - 1) % n;
+                    if (kDown & KEY_DDOWN) st.menu_cursor = (st.menu_cursor + 1) % n;
+                    if (st.menu_cursor == n - 1 && (kDown & KEY_A)) {
+                        ui.title_overlay = zato::TitleOverlay::Diagnostics;
+                    } else {
+                        int dir = ((kDown & KEY_DRIGHT) || (kDown & KEY_A)) ? 1
+                                  : ((kDown & KEY_DLEFT) ? -1 : 0);
+                        if (dir != 0) applySettingsCursor(st, audio, renderer, vm, dir);
+                    }
+                }
+                break;
+            }
+            if (ui.title_overlay == zato::TitleOverlay::Load) {
+                if ((kDown & KEY_B) || (kDown & KEY_START) || touch_act == zato::TA_MENU_BACK) {
+                    ui.title_overlay = zato::TitleOverlay::None;
+                } else {
+                    if (kDown & KEY_DUP)   st.menu_cursor = (st.menu_cursor + 11) % 12;
+                    if (kDown & KEY_DDOWN) st.menu_cursor = (st.menu_cursor + 1) % 12;
+                    if (touch_act >= zato::TA_ROW0) {
+                        int page = (st.menu_cursor / 6) * 6;
+                        int row = static_cast<int>(touch_act - zato::TA_ROW0);
+                        if (row >= 0 && row < 6 && (page + row) < 12) {
+                            st.menu_cursor = page + row;
+                            kDown |= KEY_A;
+                        }
+                    }
+                    if (kDown & KEY_A) {
+                        int slot = st.menu_cursor + 1;
+                        if (vm.loadSlot(slot)) {
+                            ui.title_overlay = zato::TitleOverlay::None;
+                            st.show_menu = false;
+                            st.show_backlog = false;
+                            vm.showToast(ui_text.get(UI_TOAST_LOADED, st.lang_mode));
+                            ui.mode = zato::AppMode::Game;
+                        } else {
+                            vm.showToast(ui_text.get(UI_TOAST_EMPTY, st.lang_mode));
+                        }
+                    }
+                }
+                break;
+            }
+
             const int kTitleItems = zato::Renderer::kTitleItemCount;  // 7
             if (kDown & KEY_DUP)    ui.title_cursor = (ui.title_cursor + kTitleItems - 1) % kTitleItems;
             if (kDown & KEY_DDOWN)  ui.title_cursor = (ui.title_cursor + 1) % kTitleItems;
@@ -315,13 +449,11 @@ int main(int /*argc*/, char* /*argv*/[]) {
                         }
                     }
                     break;
-                case 2: // Load -> system menu LOAD tab
+                case 2: // Load -> stay in Title with TitleLoadOverlay (never leak into Game)
                     vm.refreshSlotStatus();
-                    st.show_menu = true;
-                    st.show_backlog = false;
-                    st.menu_tab = zato::MenuTab::LOAD;
+                    for (int i = 0; i < 13; ++i) slots[i] = vm.slotInfo(i);
                     st.menu_cursor = 0;
-                    ui.mode = zato::AppMode::Game;
+                    ui.title_overlay = zato::TitleOverlay::Load;
                     break;
                 case 3: // Gallery
                     ui.gallery_cursor = 0;
@@ -329,13 +461,9 @@ int main(int /*argc*/, char* /*argv*/[]) {
                     ui.mode = zato::AppMode::Gallery;
                     syncGallerySelection(ui, vm);
                     break;
-                case 4: // Settings
-                    vm.refreshSlotStatus();
-                    st.show_menu = true;
-                    st.show_backlog = false;
-                    st.menu_tab = zato::MenuTab::SETTINGS;
+                case 4: // Settings -> stay in Title with TitleSettingsOverlay (never leak into Game)
                     st.menu_cursor = 0;
-                    ui.mode = zato::AppMode::Game;
+                    ui.title_overlay = zato::TitleOverlay::Settings;
                     break;
                 case 5: // Credits
                     ui.credits_page = 0;
@@ -417,6 +545,12 @@ int main(int /*argc*/, char* /*argv*/[]) {
         case zato::AppMode::Game:
         default: {
             if (st.show_menu) {
+                if (ui.show_diagnostics) {
+                    if ((kDown & KEY_B) || (kDown & KEY_START) || touch_act == zato::TA_MENU_BACK) {
+                        ui.show_diagnostics = false;
+                    }
+                    break;
+                }
                 // ---- System menu ----
                 if (touch_act >= zato::TA_TAB0 && touch_act <= zato::TA_TAB4) {
                     st.menu_tab = static_cast<zato::MenuTab>(touch_act - zato::TA_TAB0);
@@ -468,9 +602,8 @@ int main(int /*argc*/, char* /*argv*/[]) {
                         if (srow >= 0 && srow < n) {
                             st.menu_cursor = srow;
                             if (srow == n - 1) {
-                                st.show_menu = false;  // Return row: tap exits settings.
+                                ui.show_diagnostics = true;
                             } else {
-                                // Tap left of the value/bar area steps down, right steps up.
                                 int dir = (touch_x < 148.0f) ? -1 : 1;
                                 applySettingsCursor(st, audio, renderer, vm, dir);
                             }
@@ -518,7 +651,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
                     if (kDown & KEY_DUP)   st.menu_cursor = (st.menu_cursor + n - 1) % n;
                     if (kDown & KEY_DDOWN) st.menu_cursor = (st.menu_cursor + 1) % n;
                     if (st.menu_cursor == n - 1 && (kDown & KEY_A)) {
-                        st.show_menu = false;  // Return item: A exits settings.
+                        ui.show_diagnostics = true;
                     } else {
                         int dir = ((kDown & KEY_DRIGHT) || (kDown & KEY_A)) ? 1
                                   : ((kDown & KEY_DLEFT) ? -1 : 0);
@@ -533,7 +666,9 @@ int main(int /*argc*/, char* /*argv*/[]) {
                     else                         vm.advance();
                     touch_act = zato::TA_NONE;  // consume once: no same-frame double advance
                 }
-                if ((kDown & KEY_START) || touch_act == zato::TA_MENU) {
+                if ((kDown & KEY_START) && st.hard_pause_skip_hint && !st.show_backlog) {
+                    vm.advance();
+                } else if ((kDown & KEY_START) || touch_act == zato::TA_MENU) {
                     vm.refreshSlotStatus();
                     for (int i = 0; i < 13; ++i) slots[i] = vm.slotInfo(i);
                     st.show_menu = true;
@@ -569,7 +704,8 @@ int main(int /*argc*/, char* /*argv*/[]) {
                     st.show_backlog = !st.show_backlog;
                     st.backlog_scroll = 0;
                 }
-                if (touch_act == zato::TA_BACKLOG_UP)   st.backlog_scroll++;
+                const int max_scroll = std::max(0, static_cast<int>(vm.backlog().size()) - 1);
+                if (touch_act == zato::TA_BACKLOG_UP && st.backlog_scroll < max_scroll)   st.backlog_scroll++;
                 if (touch_act == zato::TA_BACKLOG_DOWN && st.backlog_scroll > 0) st.backlog_scroll--;
                 if (touch_act == zato::TA_BACKLOG_CLOSE) st.show_backlog = false;
                 if ((kDown & KEY_B) || touch_act == zato::TA_HIDE) {
@@ -577,8 +713,8 @@ int main(int /*argc*/, char* /*argv*/[]) {
                     else                st.hide_ui = !st.hide_ui;
                 }
                 if (st.show_backlog) {
-                    if (kDown & KEY_DUP)   st.backlog_scroll++;
-                    if (kDown & KEY_DDOWN && st.backlog_scroll > 0) st.backlog_scroll--;
+                    if ((kDown & KEY_DUP) && st.backlog_scroll < max_scroll)   st.backlog_scroll++;
+                    if ((kDown & KEY_DDOWN) && st.backlog_scroll > 0) st.backlog_scroll--;
                 } else if ((kDown & KEY_A) || touch_act == zato::TA_NEXT) {
                     if (st.hide_ui) st.hide_ui = false;
                     else if (!vm.state().reveal_done) vm.finishReveal();
@@ -625,14 +761,19 @@ int main(int /*argc*/, char* /*argv*/[]) {
         }
         }
 
-        vm.update(dt);
+        // B-04: strictly gate vm.update(dt) to active gameplay (never run in Splash/Movie/Title/menus).
+        if (ui.mode == zato::AppMode::Game && !st.show_menu && !st.show_backlog) {
+            vm.update(dt);
+        }
         audio.update();
         renderer.updateParticles(dt, st.snow_mask);
 
-        // A mode/menu switch invalidates the previous frame's touch regions.
-        if (ui.mode != prev_mode || st.show_menu != prev_menu || st.show_backlog != prev_backlog) {
+        // A mode/menu/overlay switch invalidates the previous frame's touch regions.
+        if (ui.mode != prev_mode || ui.title_overlay != prev_title_overlay ||
+            st.show_menu != prev_menu || st.show_backlog != prev_backlog) {
             renderer.clearTouchRegions();
             prev_mode = ui.mode;
+            prev_title_overlay = ui.title_overlay;
             prev_menu = st.show_menu;
             prev_backlog = st.show_backlog;
             skip_hold = 0.0f;
@@ -650,7 +791,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
                            st.music_vol != log_mv || st.sound_vol != log_sv ||
                            st.auto_delay != log_auto;
         if (++frame_counter % 1800 == 0 || log_changed) {
-            writeAuditLog(st, ui, audio);
+            writeAuditLog(st, ui, audio, renderer);
             log_mode = static_cast<int>(ui.mode);
             log_lang = static_cast<int>(st.lang_mode);
             log_chapter = st.current_chapter;
@@ -661,7 +802,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
         }
     }
 
-    writeAuditLog(st, ui, audio);
+    writeAuditLog(st, ui, audio, renderer);
     g_video_ptr = nullptr;
     aptUnhook(&g_apt_cookie);
     if (ui.mode == zato::AppMode::Game) vm.saveProgress();  // never clobber saves from Title

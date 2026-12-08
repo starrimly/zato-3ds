@@ -18,7 +18,8 @@ constexpr uint32_t kProgMagic = 0x4752505A; // 'ZPRG'
 constexpr uint32_t kSaveVersionV2 = 2;
 constexpr uint32_t kSaveVersionV3 = 3;
 constexpr uint32_t kSettingsMagic = 0x5445535A; // 'ZSET'
-constexpr uint32_t kSettingsVersion = 1;
+constexpr uint32_t kSettingsVersionV1 = 1;
+constexpr uint32_t kSettingsVersion = 2;
 constexpr uint32_t kLayerRecordBytes = 20;      // u32*4 + u8*4
 constexpr uint32_t kMaxSaveLayers = 64;
 
@@ -73,13 +74,30 @@ bool writeFileAtomic(const std::string& path, const std::vector<uint8_t>& data) 
     return true;
 }
 
-struct SettingsFile {
+struct SettingsFileV1 {
     uint32_t magic;      // 'ZSET' = 0x5445535A
     uint32_t version;    // 1
     uint8_t  lang_mode;
     uint8_t  subtitle_dock;
     uint8_t  screen_mode;
     uint8_t  pad;
+    float    music_vol;
+    float    sound_vol;
+    float    auto_delay;
+    float    stereo_depth;
+    uint32_t crc32;      // CRC32 over all preceding bytes
+};
+
+struct SettingsFile {
+    uint32_t magic;      // 'ZSET' = 0x5445535A
+    uint32_t version;    // 2
+    uint8_t  lang_mode;
+    uint8_t  subtitle_dock;
+    uint8_t  screen_mode;
+    uint8_t  bottom_style; // 0 = archive subscreen, 1 = quick grid
+    uint8_t  font_size;    // 0 = 14px, 1 = 16px
+    uint8_t  depth_level;  // 0 = 0.6x, 1 = 1.0x, 2 = 1.35x
+    uint8_t  pad[2];
     float    music_vol;
     float    sound_vol;
     float    auto_delay;
@@ -172,6 +190,41 @@ bool verifySaveCrc(const std::vector<uint8_t>& buf) {
     return crc32Update(0, buf.data(), buf.size() - 4) == stored;
 }
 
+enum class SaveValidation : uint8_t {
+    Missing = 0,
+    Valid = 1,
+    Corrupted = 2,
+};
+
+SaveValidation validateSaveBuffer(const std::vector<uint8_t>& buf, SaveSlotData& hdr_out, size_t& layer_count_out) {
+    if (buf.size() < sizeof(SaveSlotData)) return SaveValidation::Corrupted;
+    memcpy(&hdr_out, buf.data(), sizeof(hdr_out));
+    if (hdr_out.magic != kSaveMagic) return SaveValidation::Corrupted;
+
+    if (hdr_out.version == kSaveVersionV3) {
+        if (hdr_out.layer_count > kMaxSaveLayers) return SaveValidation::Corrupted;
+        const size_t need = sizeof(SaveSlotData) + static_cast<size_t>(hdr_out.layer_count) * kLayerRecordBytes + sizeof(uint32_t);
+        if (buf.size() != need || !verifySaveCrc(buf)) return SaveValidation::Corrupted;
+        layer_count_out = hdr_out.layer_count;
+        return SaveValidation::Valid;
+    }
+    if (hdr_out.version == kSaveVersionV2) {
+        if (hdr_out.layer_count > 65536) return SaveValidation::Corrupted;
+        const size_t avail = (buf.size() - sizeof(SaveSlotData)) / kLayerRecordBytes;
+        layer_count_out = std::min<size_t>(hdr_out.layer_count, avail);
+        return SaveValidation::Valid;
+    }
+    return SaveValidation::Corrupted;
+}
+
+void ensureSaveDirs(const std::string& save_root) {
+    if (save_root == "sdmc:/3ds/zato-3ds") {
+        mkdir("sdmc:/3ds", 0777);
+    }
+    mkdir(save_root.c_str(), 0777);
+    mkdir((save_root + "/saves").c_str(), 0777);
+}
+
 // Write bytes, verify the temp file, keep a .bak rollback copy, rename, verify
 // the final file, then drop the backup. Any failure restores the old save.
 bool commitSaveFile(const std::string& path, const std::vector<uint8_t>& data) {
@@ -230,9 +283,9 @@ bool loadManifest(std::vector<std::string>& out, const char* path) {
     return true;
 }
 
-std::string slotPath(int slot) {
-    char path[128];
-    snprintf(path, sizeof(path), "sdmc:/3ds/zato-3ds/saves/slot%02d.sav", slot);
+std::string slotPath(const std::string& save_root, int slot) {
+    char path[256];
+    snprintf(path, sizeof(path), "%s/saves/slot%02d.sav", save_root.c_str(), slot);
     return path;
 }
 } // namespace
@@ -282,44 +335,84 @@ void parseTimedText(const std::string& raw, std::string& clean_out,
     }
 }
 
+bool ScriptVM::hasSettingsFile() const {
+    return fileExists((save_root_ + "/settings.bin").c_str());
+}
+
 bool ScriptVM::loadSettings() {
-    const char* path = "sdmc:/3ds/zato-3ds/settings.bin";
+    std::string path = save_root_ + "/settings.bin";
     std::vector<uint8_t> buf;
-    if (!readWholeFile(path, buf) || buf.size() != sizeof(SettingsFile)) return false;
-    SettingsFile sf{};
-    memcpy(&sf, buf.data(), sizeof(sf));
-    if (sf.magic != kSettingsMagic || sf.version != kSettingsVersion) return false;
-    uint32_t stored = 0;
-    memcpy(&stored, buf.data() + sizeof(SettingsFile) - sizeof(uint32_t), sizeof(stored));
-    if (crc32Update(0, buf.data(), sizeof(SettingsFile) - sizeof(uint32_t)) != stored) return false;
+    if (!readWholeFile(path, buf)) return false;
 
     auto clampf = [](float v, float lo, float hi, float fallback) {
         if (v != v) return fallback; // reject NaN from a dirty card
         return std::clamp(v, lo, hi);
     };
-    state_.lang_mode = static_cast<LangMode>(std::min<uint32_t>(sf.lang_mode, 2));
-    state_.subtitle_dock = static_cast<SubtitleDock>(std::min<uint32_t>(sf.subtitle_dock, 1));
-    state_.screen_mode = static_cast<uint8_t>(std::min<uint32_t>(sf.screen_mode, 1));
-    state_.music_vol = clampf(sf.music_vol, 0.0f, 1.0f, 0.85f);
-    state_.sound_vol = clampf(sf.sound_vol, 0.0f, 1.0f, 1.00f);
-    state_.auto_delay = clampf(sf.auto_delay, 0.2f, 5.0f, 2.2f);
-    state_.stereo_depth = clampf(sf.stereo_depth, 0.25f, 1.8f, 1.0f);
+    auto applyDepthFromLevel = [&](uint8_t lvl) {
+        if (lvl == 0) state_.stereo_depth = 0.6f;
+        else if (lvl == 2) state_.stereo_depth = 1.35f;
+        else state_.stereo_depth = 1.0f;
+    };
+
+    if (buf.size() == sizeof(SettingsFile)) {
+        SettingsFile sf{};
+        memcpy(&sf, buf.data(), sizeof(sf));
+        if (sf.magic != kSettingsMagic || sf.version != kSettingsVersion) return false;
+        uint32_t stored = 0;
+        memcpy(&stored, buf.data() + sizeof(SettingsFile) - sizeof(uint32_t), sizeof(stored));
+        if (crc32Update(0, buf.data(), sizeof(SettingsFile) - sizeof(uint32_t)) != stored) return false;
+
+        state_.lang_mode = static_cast<LangMode>(std::min<uint32_t>(sf.lang_mode, 2));
+        state_.subtitle_dock = static_cast<SubtitleDock>(std::min<uint32_t>(sf.subtitle_dock, 1));
+        state_.screen_mode = static_cast<uint8_t>(std::min<uint32_t>(sf.screen_mode, 1));
+        state_.bottom_style = static_cast<uint8_t>(std::min<uint32_t>(sf.bottom_style, 1));
+        state_.font_size = static_cast<uint8_t>(std::min<uint32_t>(sf.font_size, 1));
+        state_.depth_level = static_cast<uint8_t>(std::min<uint32_t>(sf.depth_level, 2));
+        state_.music_vol = clampf(sf.music_vol, 0.0f, 1.0f, 0.85f);
+        state_.sound_vol = clampf(sf.sound_vol, 0.0f, 1.0f, 1.00f);
+        state_.auto_delay = clampf(sf.auto_delay, 0.2f, 5.0f, 2.2f);
+        state_.stereo_depth = clampf(sf.stereo_depth, 0.25f, 1.8f, 1.0f);
+        applyDepthFromLevel(state_.depth_level);
+    } else if (buf.size() == sizeof(SettingsFileV1)) {
+        SettingsFileV1 sf{};
+        memcpy(&sf, buf.data(), sizeof(sf));
+        if (sf.magic != kSettingsMagic || sf.version != kSettingsVersionV1) return false;
+        uint32_t stored = 0;
+        memcpy(&stored, buf.data() + sizeof(SettingsFileV1) - sizeof(uint32_t), sizeof(stored));
+        if (crc32Update(0, buf.data(), sizeof(SettingsFileV1) - sizeof(uint32_t)) != stored) return false;
+
+        state_.lang_mode = static_cast<LangMode>(std::min<uint32_t>(sf.lang_mode, 2));
+        state_.subtitle_dock = static_cast<SubtitleDock>(std::min<uint32_t>(sf.subtitle_dock, 1));
+        state_.screen_mode = static_cast<uint8_t>(std::min<uint32_t>(sf.screen_mode, 1));
+        state_.music_vol = clampf(sf.music_vol, 0.0f, 1.0f, 0.85f);
+        state_.sound_vol = clampf(sf.sound_vol, 0.0f, 1.0f, 1.00f);
+        state_.auto_delay = clampf(sf.auto_delay, 0.2f, 5.0f, 2.2f);
+        state_.stereo_depth = clampf(sf.stereo_depth, 0.25f, 1.8f, 1.0f);
+    } else {
+        return false;
+    }
+
     if (audio_) {
         audio_->setMusicVolume(state_.music_vol);
         audio_->setSoundVolume(state_.sound_vol);
+    }
+    if (renderer_) {
+        renderer_->applyConfig(state_);
     }
     return true;
 }
 
 bool ScriptVM::saveSettings() const {
-    mkdir("sdmc:/3ds", 0777);
-    mkdir("sdmc:/3ds/zato-3ds", 0777);
+    ensureSaveDirs(save_root_);
     SettingsFile sf{};
     sf.magic = kSettingsMagic;
     sf.version = kSettingsVersion;
-    sf.lang_mode = static_cast<uint8_t>(state_.lang_mode);
-    sf.subtitle_dock = static_cast<uint8_t>(state_.subtitle_dock);
-    sf.screen_mode = state_.screen_mode;
+    sf.lang_mode = static_cast<uint8_t>(std::min<uint32_t>(static_cast<uint32_t>(state_.lang_mode), 2));
+    sf.subtitle_dock = static_cast<uint8_t>(std::min<uint32_t>(static_cast<uint32_t>(state_.subtitle_dock), 1));
+    sf.screen_mode = std::min<uint8_t>(state_.screen_mode, 1);
+    sf.bottom_style = std::min<uint8_t>(state_.bottom_style, 1);
+    sf.font_size = std::min<uint8_t>(state_.font_size, 1);
+    sf.depth_level = std::min<uint8_t>(state_.depth_level, 2);
     sf.music_vol = std::clamp(state_.music_vol, 0.0f, 1.0f);
     sf.sound_vol = std::clamp(state_.sound_vol, 0.0f, 1.0f);
     sf.auto_delay = std::clamp(state_.auto_delay, 0.2f, 5.0f);
@@ -327,7 +420,7 @@ bool ScriptVM::saveSettings() const {
     sf.crc32 = crc32Update(0, reinterpret_cast<const uint8_t*>(&sf), offsetof(SettingsFile, crc32));
     std::vector<uint8_t> data(sizeof(sf));
     memcpy(data.data(), &sf, sizeof(sf));
-    return commitSaveFile("sdmc:/3ds/zato-3ds/settings.bin", data);
+    return commitSaveFile(save_root_ + "/settings.bin", data);
 }
 
 bool ScriptVM::init(const char* romfs_prefix, AudioEngine* audio, Renderer* renderer) {
@@ -496,10 +589,14 @@ void ScriptVM::restart() {
     state_.window_alpha = 1.0f;
     state_.date_visible = false;
     state_.snow_mask = 0;
-    state_.current_chapter = "PROLOGUE";
+    state_.current_chapter = chapter_names_.empty() ? std::string("start") : chapter_names_[0];
     state_.current_bgm_name.clear();
     backlog_.clear();
     pause_timer_ = 0.0f;
+    pause_initial_dur_ = 0.0f;
+    pause_hard_ = false;
+    hard_pause_skip_armed_ = false;
+    state_.hard_pause_skip_hint = false;
     auto_timer_ = 0.0f;
     waiting_for_input_ = false;
     snapshot_taken_ = false;
@@ -882,8 +979,11 @@ void ScriptVM::executeUntilWait() {
 
             case OpCode::PLAY_MUSIC:
                 if (audio_ && ins.arg1 != kNoTex) {
-                    audio_->playMusic(ins.arg1, ins.arg2, (ins.flags & 1) != 0);
-                    state_.current_bgm_name = audio_->trackName(ins.arg1);
+                    if (audio_->playMusic(ins.arg1, ins.arg2, (ins.flags & 1) != 0)) {
+                        state_.current_bgm_name = audio_->trackName(ins.arg1);
+                    } else {
+                        state_.current_bgm_name.clear();
+                    }
                 }
                 break;
 
@@ -930,6 +1030,9 @@ void ScriptVM::executeUntilWait() {
                 pause_timer_ = static_cast<float>(ins.arg1) / 1000.0f;
                 pause_hard_ = (ins.flags & 1) != 0;
                 if (pause_timer_ > 30.0f) pause_timer_ = 30.0f;
+                pause_initial_dur_ = pause_timer_;
+                hard_pause_skip_armed_ = false;
+                state_.hard_pause_skip_hint = false;
                 return;
 
             case OpCode::WINDOW:
@@ -979,8 +1082,28 @@ void ScriptVM::advance() {
         return;
     }
     if (pause_timer_ > 0.0f) {
-        if (pause_hard_) return;
-        pause_timer_ = 0.0f;
+        if (pause_hard_) {
+            // B-03 handheld etiquette: preserve original pacing by default, but
+            // during long hard pauses (>2s), first press reveals a subtle skip
+            // hint and a second press skips the remaining wait.
+            if (pause_initial_dur_ > 2.0f) {
+                if (!hard_pause_skip_armed_) {
+                    hard_pause_skip_armed_ = true;
+                    state_.hard_pause_skip_hint = true;
+                    return;
+                }
+                pause_timer_ = 0.0f;
+                pause_initial_dur_ = 0.0f;
+                pause_hard_ = false;
+                hard_pause_skip_armed_ = false;
+                state_.hard_pause_skip_hint = false;
+            } else {
+                return;
+            }
+        } else {
+            pause_timer_ = 0.0f;
+            pause_initial_dur_ = 0.0f;
+        }
     }
     if (waiting_for_input_ && !state_.reveal_done) {
         finishReveal();
@@ -1059,6 +1182,10 @@ void ScriptVM::update(float dt) {
         pause_timer_ -= dt;
         if (pause_timer_ <= 0.0f) {
             pause_timer_ = 0.0f;
+            pause_initial_dur_ = 0.0f;
+            pause_hard_ = false;
+            hard_pause_skip_armed_ = false;
+            state_.hard_pause_skip_hint = false;
             executeUntilWait();
         }
         return;
@@ -1094,6 +1221,10 @@ void ScriptVM::jumpToChapter(uint32_t chapter_idx) {
     state_.trans = TransType::None;
     waiting_for_input_ = false;
     pause_timer_ = 0.0f;
+    pause_initial_dur_ = 0.0f;
+    pause_hard_ = false;
+    hard_pause_skip_armed_ = false;
+    state_.hard_pause_skip_hint = false;
     snapshot_taken_ = false;
     ended_ = false;
     executeUntilWait();
@@ -1104,23 +1235,32 @@ void ScriptVM::jumpToChapter(uint32_t chapter_idx) {
 // ---------------------------------------------------------------------------
 void ScriptVM::refreshSlotStatus() {
     for (int s = 0; s <= 12; ++s) {
-        struct stat st{};
-        state_.slot_exists[s] = (stat(slotPath(s).c_str(), &st) == 0 && st.st_size >= static_cast<off_t>(sizeof(SaveSlotData)));
+        std::vector<uint8_t> buf;
+        if (!readWholeFile(slotPath(save_root_, s), buf)) {
+            state_.slot_exists[s] = false;
+            continue;
+        }
+        SaveSlotData hdr{};
+        size_t lc = 0;
+        state_.slot_exists[s] = (validateSaveBuffer(buf, hdr, lc) == SaveValidation::Valid);
     }
 }
 
 SlotInfo ScriptVM::slotInfo(int slot) const {
     SlotInfo info;
-    FILE* f = fopen(slotPath(slot).c_str(), "rb");
-    if (!f) return info;
+    std::vector<uint8_t> buf;
+    if (!readWholeFile(slotPath(save_root_, slot), buf)) return info;
     SaveSlotData hdr{};
-    if (fread(&hdr, sizeof(hdr), 1, f) == 1 && hdr.magic == kSaveMagic) {
+    size_t lc = 0;
+    SaveValidation v = validateSaveBuffer(buf, hdr, lc);
+    if (v == SaveValidation::Valid) {
         info.exists = true;
         hdr.preview[sizeof(hdr.preview) - 1] = 0;
         info.preview = hdr.preview;
         info.timestamp = hdr.timestamp;
+    } else if (v == SaveValidation::Corrupted) {
+        info.corrupted = true;
     }
-    fclose(f);
     return info;
 }
 
@@ -1132,10 +1272,8 @@ bool ScriptVM::hasAnySave() const {
 }
 
 bool ScriptVM::saveSlot(int slot) {
-    mkdir("sdmc:/3ds", 0777);
-    mkdir("sdmc:/3ds/zato-3ds", 0777);
-    mkdir("sdmc:/3ds/zato-3ds/saves", 0777);
-    std::string path = slotPath(slot);
+    ensureSaveDirs(save_root_);
+    std::string path = slotPath(save_root_, slot);
 
     SaveSlotData hdr{};
     hdr.magic = kSaveMagic;
@@ -1179,25 +1317,10 @@ bool ScriptVM::saveSlot(int slot) {
 
 bool ScriptVM::loadSlot(int slot) {
     std::vector<uint8_t> buf;
-    if (!readWholeFile(slotPath(slot), buf) || buf.size() < sizeof(SaveSlotData)) return false;
+    if (!readWholeFile(slotPath(save_root_, slot), buf)) return false;
     SaveSlotData hdr{};
-    memcpy(&hdr, buf.data(), sizeof(hdr));
-    if (hdr.magic != kSaveMagic) return false;
-
     size_t layer_count = 0;
-    if (hdr.version == kSaveVersionV3) {
-        if (hdr.layer_count > kMaxSaveLayers) return false;
-        const size_t need = sizeof(hdr) + static_cast<size_t>(hdr.layer_count) * kLayerRecordBytes +
-                            sizeof(uint32_t);
-        if (buf.size() != need || !verifySaveCrc(buf)) return false;
-        layer_count = hdr.layer_count;
-    } else if (hdr.version == kSaveVersionV2) {
-        if (hdr.layer_count > 65536) return false;
-        const size_t avail = (buf.size() - sizeof(hdr)) / kLayerRecordBytes;
-        layer_count = std::min<size_t>(hdr.layer_count, avail);
-    } else {
-        return false;
-    }
+    if (validateSaveBuffer(buf, hdr, layer_count) != SaveValidation::Valid) return false;
 
     // Validation (including the v3 CRC32) is complete: only now replace the scene.
     state_.cur.clear();
@@ -1214,40 +1337,48 @@ bool ScriptVM::loadSlot(int slot) {
         l.tex = rec[1];
         l.anim = rec[2];
         l.str = rec[3];
-        l.kind = static_cast<LayerKind>(tail[0]);
-        l.pos = tail[1];
+        l.kind = (tail[0] <= 2) ? static_cast<LayerKind>(tail[0]) : LayerKind::Full;
+        l.pos = (tail[1] <= 2) ? tail[1] : 0;
         state_.cur.layers.push_back(l);
     }
 
     pc_ = (hdr.pc < code_.size()) ? hdr.pc : 0;
     state_.prev = state_.cur;
     state_.trans = TransType::None;
-    state_.lang_mode = static_cast<LangMode>(hdr.lang_mode);
-    state_.subtitle_dock = static_cast<SubtitleDock>(hdr.subtitle_dock);
+    // Clamp persisted enums safely (B-10): corrupted/legacy values fall back cleanly.
+    state_.lang_mode = (hdr.lang_mode <= 2) ? static_cast<LangMode>(hdr.lang_mode) : LangMode::BILINGUAL;
+    state_.subtitle_dock = (hdr.subtitle_dock <= 1) ? static_cast<SubtitleDock>(hdr.subtitle_dock) : SubtitleDock::TOP_SCREEN;
     state_.snow_mask = hdr.snow_mask;
     state_.nvl_visible = hdr.nvl_visible != 0;
     state_.nvl_alpha = state_.nvl_visible ? 1.0f : 0.0f;
     state_.window_visible = hdr.window_visible != 0;
     state_.window_alpha = state_.window_visible ? 1.0f : 0.0f;
-    state_.date_visible = hdr.date_visible != 0;
-    state_.date_str = hdr.date_str;
+    state_.date_visible = (hdr.date_visible != 0) && (hdr.date_str < en_lines_.size());
+    state_.date_str = (hdr.date_str < en_lines_.size()) ? hdr.date_str : 0;
     state_.nvl_lines.clear();
     state_.text_en.clear();
     state_.text_zh.clear();
     waiting_for_input_ = false;
     pause_timer_ = 0.0f;
+    pause_initial_dur_ = 0.0f;
+    pause_hard_ = false;
+    hard_pause_skip_armed_ = false;
+    state_.hard_pause_skip_hint = false;
     snapshot_taken_ = false;
     ended_ = false;
     if (audio_ && hdr.bgm_id != kNoTex) {
-        audio_->playMusic(hdr.bgm_id, 400, true);
-        state_.current_bgm_name = audio_->trackName(hdr.bgm_id);
+        if (audio_->playMusic(hdr.bgm_id, 400, true)) {
+            state_.current_bgm_name = audio_->trackName(hdr.bgm_id);
+        } else {
+            state_.current_bgm_name.clear();
+        }
     }
     executeUntilWait();
     return true;
 }
 
 void ScriptVM::loadProgress() {
-    FILE* f = fopen("sdmc:/3ds/zato-3ds/progress.bin", "rb");
+    FILE* f = fopen((save_root_ + "/progress.bin").c_str(), "rb");
     if (!f) return;
     uint32_t magic = 0, ver = 0, count = 0;
     if (fread(&magic, 4, 1, f) == 1 && magic == kProgMagic && fread(&ver, 4, 1, f) == 1 && ver == 1 &&
@@ -1263,9 +1394,8 @@ void ScriptVM::loadProgress() {
 }
 
 void ScriptVM::saveProgress() {
-    mkdir("sdmc:/3ds", 0777);
-    mkdir("sdmc:/3ds/zato-3ds", 0777);
-    std::string prog_path = "sdmc:/3ds/zato-3ds/progress.bin";
+    ensureSaveDirs(save_root_);
+    std::string prog_path = save_root_ + "/progress.bin";
     std::string tmp_path = prog_path + ".tmp";
     FILE* f = fopen(tmp_path.c_str(), "wb");
     if (!f) return;

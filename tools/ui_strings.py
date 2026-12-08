@@ -105,6 +105,32 @@ UI_STRINGS = [
     ("menu_return_title", "TITLE", "返回标题"),
     ("menu_exit_game", "EXIT", "退出游戏"),
     ("movie_skip_hint", "Press A / START or Tap to Skip", "按 A / START 或点击屏幕跳过"),
+
+    # --- v2.0 Soviet Archive UI & First-Run / Diagnostics ---
+    ("title_subtitle", "I Love the World and Everything In It", "我爱这世界及其万物"),
+    ("first_lang_title", "SELECT DISPLAY LANGUAGE", "请选择显示语言"),
+    ("first_lang_hint", "Press [L] anytime in-game to switch", "游戏中按 [L] 键可随时零延迟切换"),
+    ("first_lang_sample", "Did you know that our Sun is a very unusual star?", "你可知道，我们的太阳是一颗极为奇特的恒星？"),
+    ("opt_bottom_style", "BOTTOM PANEL", "下屏风格"),
+    ("style_archive", "SOVIET ARCHIVE", "苏联档案副屏"),
+    ("style_grid", "QUICK GRID", "快捷面板"),
+    ("opt_font_size", "TEXT SIZE", "文字大小"),
+    ("font_std", "STANDARD (14px)", "标准 (14px)"),
+    ("font_large", "LARGE (16px)", "大字 (16px)"),
+    ("opt_depth", "3D DEPTH", "3D 景深强度"),
+    ("depth_soft", "SOFT (0.6x)", "柔和 (0.6x)"),
+    ("depth_std", "STANDARD (1.0x)", "标准 (1.0x)"),
+    ("depth_deep", "DEEP (1.35x)", "深邃 (1.35x)"),
+    ("opt_diag", "ENGINE DIAGNOSTICS", "系统与引擎诊断"),
+    ("audio_ndsp", "AUDIO: DSP (NDSP)", "音频：DSP 硬件混音"),
+    ("audio_csnd", "AUDIO: COMPAT (CSND)", "音频：系统兼容 (CSND)"),
+    ("audio_csnd_tip", "Dump DSP via Rosalina for richer mixing", "通过 Rosalina 导出 DSP 固件可获得更佳混音品质"),
+    ("audio_none", "AUDIO: UNAVAILABLE", "音频：未就绪"),
+    ("slot_corrupted", "CORRUPTED", "存档已损坏"),
+    ("intro_skip_hint", "[A] Skip intro wait", "[A] 跳过前奏等待"),
+    ("dock_top_btn", "TOP", "上屏"),
+    ("dock_bot_btn", "READER", "下屏阅"),
+    ("splash_boot", "VORKUTA-5 // ARCHIVE INITIALIZING...", "沃尔库塔-5 // 档案初始化中..."),
 ]
 
 UI_INDEX = {k: i for i, (k, _en, _zh) in enumerate(UI_STRINGS)}

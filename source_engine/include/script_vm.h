@@ -58,6 +58,9 @@ public:
     // settings.bin (magic 'ZSET', CRC32-protected, atomic rename).
     bool loadSettings();
     bool saveSettings() const;
+    bool hasSettingsFile() const;
+    void setSaveRoot(const std::string& root) { save_root_ = root; }
+    const std::string& saveRoot() const { return save_root_; }
 
     bool saveSlot(int slot);
     bool loadSlot(int slot);
@@ -78,6 +81,9 @@ public:
     RenderState& state() { return state_; }
     const std::vector<BilingualLine>& backlog() const { return backlog_; }
     const std::vector<std::string>& chapterNames() const { return chapter_names_; }
+    const std::vector<uint32_t>& chapterPcs() const { return chapter_pcs_; }
+    uint32_t instructionCount() const { return static_cast<uint32_t>(code_.size()); }
+    uint32_t pc() const { return pc_; }
     const StringTable& linesEn() const { return en_lines_; }
     const StringTable& linesZh() const { return zh_lines_; }
     const GalleryData& gallery() const { return gallery_; }
@@ -122,11 +128,14 @@ private:
 
     AudioEngine* audio_    = nullptr;
     Renderer*    renderer_ = nullptr;
+    std::string  save_root_ = "sdmc:/3ds/zato-3ds";
 
     uint32_t pc_ = 0;
     float    pause_timer_ = 0.0f;
+    float    pause_initial_dur_ = 0.0f;
     float    auto_timer_  = 0.0f;
     bool     pause_hard_  = false;
+    bool     hard_pause_skip_armed_ = false;
     bool     waiting_for_input_ = false;
     bool     snapshot_taken_ = false;
     bool     ended_ = false;

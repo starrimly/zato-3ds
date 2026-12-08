@@ -159,6 +159,18 @@ OVERLAY_ZH = {
     "[JAMMED SIGNAL B: END]": "[信号干扰 B：结束]",
     "[JAMMED SIGNAL A]": "[信号干扰 A]",
     "[JAMMED SIGNAL A: END]": "[信号干扰 A：结束]",
+    "Сырая чёрная земля,\nНе обнимай меня так нежно,\nНе рви наряд свой белоснежный,\nИ спи спокойно. Только я\nБуду царапаться и биться,\nА иней пусть себе искрится,\nИ пусть летят по небу птицы,\nИ светит бледная заря.":
+        "潮湿的黑土地，\n不要如此温柔地拥抱我，\n不要撕扯你雪白的衣裳，\n安睡吧。唯有我\n会抓挠，会挣扎，\n而寒霜仍会闪烁，\n飞鸟仍会掠过天空，\n苍白的黎明仍会照耀。",
+    "Чёрный день разлился кляксой\nПо паркету, по плите.\nРаззадоренная масса \nМажет руки в темноте.\n\nСпички чиркают о фосфор,\nДым ложится на ладонь.\nВыгорает запах газа\nИ в ушах трещит огонь.\n\nКак тепло, светло и мило,\nХоть на коже холодок.\nЭто добрая картина,\nХоть висит наискосок.":
+        "漆黑的白昼化作墨渍，\n泼洒在地板与炉台。\n躁动的人群\n在黑暗中涂抹双手。\n\n火柴擦过磷面，\n烟雾落入掌心。\n煤气的气味燃尽，\n火焰在耳畔噼啪作响。\n\n多么温暖、明亮又惬意，\n尽管皮肤泛起阵阵寒意。\n这是一幅美好的画作，\n哪怕它正斜挂在墙上。",
+    "A black day splattered\nOn the parquet, on the tiles.\nThe roused mass\nSoils its hands in darkness.\n\nMatches strike at the phosphorus,\nSmoke lays in my palm.\nThe smell of gas is burning out\nAnd fire crackles in my ears.\n\nIt’s so warm, bright and sweet,\nEven as a chill runs down my skin.\nIt’s a wholesome painting,\nEven if it hangs askew.":
+        "漆黑的白昼化作墨渍，\n泼洒在地板与炉台。\n躁动的人群\n在黑暗中涂抹双手。\n\n火柴擦过磷面，\n烟雾落入掌心。\n煤气的气味燃尽，\n火焰在耳畔噼啪作响。\n\n多么温暖、明亮又惬意，\n尽管皮肤泛起阵阵寒意。\n这是一幅美好的画作，\n哪怕它正斜挂在墙上。",
+    "STORY, ART, GAME:\nFerry (Nopanamaman)": "剧本、美术、程序：\nFerry (Nopanamaman)",
+    "ROYALTY-FREE MUSIC:\nAbstraction\nKirk Osamayo\nOleg Mazur\nJulia Felix\nWELC0MEИ0": "免版税音乐：\nAbstraction\nKirk Osamayo\nOleg Mazur\nJulia Felix\nWELC0MEИ0",
+    "INTRO THEME:\nOut of Love (Instrumental Version) by SCENE\n\n\nCREDITS THEME:\nGolf by Jay Varton": "片头曲：\nOut of Love (Instrumental Version) — SCENE\n\n\n片尾曲：\nGolf — Jay Varton",
+    "VOICE:\nВоробушек": "配音：\nВоробушек",
+    "BETA TESTING, PROOFREADING:\nAda Adorabbbit\nChives5000\nDripMC (Corrode)\nВоробушек\nSome Guy TM": "测试与校对：\nAda Adorabbbit\nChives5000\nDripMC (Corrode)\nВоробушек\nSome Guy TM",
+    "SPECIAL THANKS:\nPatreon Supporters\nMom and Dad": "特别鸣谢：\nPatreon 支持者\n父母",
 }
 
 # Named textures the engine looks up directly (title art, splash, credits, snow sprites).
@@ -535,10 +547,13 @@ def main() -> None:
         return idx
 
     # date strings occupy fixed indices 0..6 so DATE_SHOW can address them directly
+    translated_count = 0
     date_idx = {}
     for did in range(1, 8):
         en, zh = DATE_STRINGS[did]
         date_idx[did] = add_string(en, zh)
+        if zh:
+            translated_count += 1
 
     # ---- audio manifest (needed while compiling play/stop statements) ----
     audio_files = sorted([f for f in (raw_dir / "audio").rglob("*") if f.is_file()])
@@ -555,7 +570,6 @@ def main() -> None:
     instructions = []     # list of (op, flags, a0, a1, a2)
     label_pc = {}
     pending_jumps = []
-    translated_count = 0
     extend_count = 0
     no_wait_count = 0
     newline_count = 0
@@ -666,7 +680,13 @@ def main() -> None:
                     if len(body) >= 2 and body[0] == '"' and body[-1] == '"':
                         body = body[1:-1]
                     shown = normalize_renpy_text(body.replace("\\n", "\n"))
-                    str_idx = add_string(shown, OVERLAY_ZH.get(shown, shown))
+                    zh_overlay = OVERLAY_ZH.get(shown, "")
+                    if zh_overlay:
+                        translated_count += 1
+                    else:
+                        print(f"[WARN] untranslated show text: {shown!r}")
+                        zh_overlay = shown
+                    str_idx = add_string(shown, zh_overlay)
                     emit(OP_SHOW, F_IMG_TEXT, 0, str_idx, tag_id("text"))
                     continue
                 nt = norm_tag(raw_tag)

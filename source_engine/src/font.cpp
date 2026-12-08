@@ -71,7 +71,10 @@ bool FontAtlas::load(const char* bin_path, const char* atlas_fmt) {
     uint32_t ver = 0, pages = 0, n_sizes = 0, n_glyphs = 0;
     if (fread(magic, 1, 4, f) != 4 || memcmp(magic, "ZFNT", 4) != 0 ||
         fread(&ver, 4, 1, f) != 1 || fread(&pages, 4, 1, f) != 1 ||
-        fread(&n_sizes, 4, 1, f) != 1 || fread(&n_glyphs, 4, 1, f) != 1 || ver != 1) {
+        fread(&n_sizes, 4, 1, f) != 1 || fread(&n_glyphs, 4, 1, f) != 1 || ver != 1 ||
+        pages == 0 || pages > 16 || n_sizes == 0 || n_sizes > 32 || n_glyphs > 200000) {
+        logLine("[font] invalid ZFNT header (ver=%u pages=%u sizes=%u glyphs=%u)",
+                ver, pages, n_sizes, n_glyphs);
         fclose(f);
         return false;
     }
@@ -127,8 +130,9 @@ bool FontAtlas::load(const char* bin_path, const char* atlas_fmt) {
     lookup_.reserve(n_glyphs * 2);
     for (uint32_t i = 0; i < n_glyphs; ++i) {
         const Glyph& g = glyphs_[i];
-        if (g.page >= pages) {
-            logLine("[font] glyph page %u out of range (%u pages)", g.page, pages);
+        if (g.page >= pages || g.size_idx >= n_sizes) {
+            logLine("[font] glyph %u out of range (page=%u/%u size_idx=%u/%u)",
+                    i, g.page, pages, g.size_idx, n_sizes);
             return false;
         }
         Tex3DS_SubTexture& st = subtex_[i];

@@ -18,21 +18,32 @@ from PIL import Image, ImageFilter
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 
-# Core Steam-original GUI textures baked as persistent UI sheets (S2-T02a).
-# (relative source path, baked name, exact target width, exact target height,
-#  crop transparent border before scaling)
+# Core Steam-original GUI textures baked as persistent UI sheets (Stage 2 + Stage 3).
+# (relative source path, baked name, target_w, target_h, mode_flags)
 GUI_TEXTURES = [
-    # textbox.png is 1280x233 with fully transparent margins (real ink area
-    # ~ (150, 30, 1130, 233)); crop to the bbox first so the scaled texture
-    # fills the sheet instead of shrinking inside huge transparent padding.
-    ("gui/textbox.png",                   "gui_textbox",   392,  84, True),
-    ("gui/namebox.png",                  "gui_namebox",   136,  24, False),
-    ("gui/main_menu.png",                 "gui_main_menu", 400, 240, False),
-    ("gui/game_menu.png",                "gui_game_menu", 320, 240, False),
-    ("gui/nvl.png",                       "gui_nvl",       400, 240, False),
-    ("gui/frame.png",                     "gui_frame",     300, 125, False),
-    ("gui/button/idle_background.png",    "gui_btn_idle",  160,  26, False),
-    ("gui/button/hover_background.png",  "gui_btn_hover", 160,  26, False),
+    ("gui/textbox.png",                    "gui_textbox",      392,  84, "crop"),
+    ("gui/textboxcg.png",                  "gui_textboxcg",    392,  84, "crop"),
+    ("gui/namebox.png",                    "gui_namebox",      136,  24, ""),
+    ("gui/main_menu.png",                  "gui_main_menu",    800, 240, "etc1"),
+    ("gui/game_menu.png",                  "gui_game_menu",    320, 240, "darken"),
+    ("gui/nvl.png",                        "gui_nvl",          400, 240, ""),
+    ("gui/frame.png",                      "gui_frame",        300, 125, ""),
+    ("gui/notify.png",                     "gui_notify",       260,  22, "crop"),
+    ("gui/skip.png",                       "gui_skip",         120,  22, "crop"),
+    ("gui/button/idle_background.png",     "gui_btn_idle",     160,  24, ""),
+    ("gui/button/hover_background.png",    "gui_btn_hover",    160,  24, ""),
+    ("gui/button/slot_idle_background.png","gui_slot_idle",     94,  60, "dewhite"),
+    ("gui/button/slot_hover_background.png","gui_slot_hover",   94,  60, "dewhite"),
+    ("gui/button/check_foreground.png",    "gui_check",         12,  22, ""),
+    ("gui/button/radio_foreground.png",    "gui_radio",         12,  22, ""),
+    ("gui/slider/horizontal_idle_bar.png", "gui_slider_idle",  140,  10, ""),
+    ("gui/slider/horizontal_hover_bar.png","gui_slider_hover", 140,  10, ""),
+    ("gui/scrollbar/vertical_idle_bar.png","gui_scroll_idle",   10, 120, ""),
+    ("gui/scrollbar/vertical_hover_bar.png","gui_scroll_hover", 10, 120, ""),
+    ("images/logo/zatotitle.png",          "gui_zatotitle",    220,  44, "luma"),
+    ("images/logo/ep1.png",                "gui_ep1",          140,  44, "luma"),
+    ("images/logo/ep2.png",                "gui_ep2",          140,  44, "luma"),
+    ("images/logo/ep3.png",                "gui_ep3",          140,  44, "luma"),
 ]
 
 
@@ -57,10 +68,16 @@ def bake_single(src: Path, dst_png: Path, dst_t3s: Path, max_w: int, max_h: int,
         alpha = has_meaningful_alpha(im)
         im = im.convert("RGBA" if alpha else "RGB")
 
-        # Scale preserving aspect ratio to fit 3DS top screen (400x240)
-        scale = min(max_w / orig_w, max_h / orig_h, 1.0)
-        new_w = max(1, int(round(orig_w * scale)))
-        new_h = max(1, int(round(orig_h * scale)))
+        # True 800x240 physical wide-mode baking for 16:9 opaque backgrounds/CGs (ADR-005).
+        wide_tex = False
+        if not alpha and orig_w >= 1200 and orig_h >= 600 and (orig_w / orig_h) >= 1.5:
+            new_w, new_h = 800, 240
+            wide_tex = True
+        else:
+            scale = min(max_w / orig_w, max_h / orig_h, 1.0)
+            new_w = max(1, int(round(orig_w * scale)))
+            new_h = max(1, int(round(orig_h * scale)))
+
         if (new_w, new_h) != (orig_w, orig_h):
             im = im.resize((new_w, new_h), Image.Resampling.LANCZOS)
 
@@ -75,6 +92,7 @@ def bake_single(src: Path, dst_png: Path, dst_t3s: Path, max_w: int, max_h: int,
             "orig_size": [orig_w, orig_h],
             "baked_size": [new_w, new_h],
             "has_alpha": alpha,
+            "wide_tex": wide_tex,
             "format": fmt,
         }
 
@@ -99,40 +117,107 @@ def bake_thumb(src: Path, dst_png: Path, dst_t3s: Path, tw: int, th: int) -> Non
         dst_t3s.write_text(f"--atlas -f etc1 -z auto -q high\n{dst_png.name}\n", encoding="utf-8")
 
 
-def bake_gui(src_root: Path, stage_dir: Path) -> list:
-    """Bake the 8 core Steam-original GUI textures for the persistent UI slots.
+def luminance_to_alpha(im: Image.Image) -> Image.Image:
+    """Convert black-background artwork (zatotitle/ep1..ep3) to transparent RGBA via luminance."""
+    im = im.convert("RGBA")
+    px = im.load()
+    w, h = im.size
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = px[x, y]
+            lum = max(r, g, b)
+            if lum < 14:
+                px[x, y] = (216, 214, 207, 0)
+            else:
+                na = min(255, int(lum * 1.15))
+                px[x, y] = (r, g, b, min(a, na))
+    bbox = im.getbbox()
+    if bbox is not None:
+        im = im.crop(bbox)
+    return im
 
-    Exact target sizes per spec; Lanczos downscale + light unsharp sharpening;
-    RGBA8888 format so alpha edges stay crisp (no ETC ringing artifacts).
-    """
+
+def flood_remove_white_border(im: Image.Image) -> Image.Image:
+    """Flood-fill from image edges to remove outer white matting while keeping internal white text."""
+    from collections import deque
+    im = im.convert("RGBA")
+    px = im.load()
+    w, h = im.size
+    visited = bytearray(w * h)
+    q = deque()
+
+    def is_white(x: int, y: int) -> bool:
+        r, g, b, a = px[x, y]
+        return a > 0 and r >= 232 and g >= 232 and b >= 232
+
+    for x in range(w):
+        if is_white(x, 0):
+            q.append((x, 0)); visited[x] = 1
+        if is_white(x, h - 1):
+            q.append((x, h - 1)); visited[(h - 1) * w + x] = 1
+    for y in range(h):
+        if is_white(0, y):
+            q.append((0, y)); visited[y * w] = 1
+        if is_white(w - 1, y):
+            q.append((w - 1, y)); visited[y * w + (w - 1)] = 1
+
+    while q:
+        cx, cy = q.popleft()
+        px[cx, cy] = (0, 0, 0, 0)
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            nx, ny = cx + dx, cy + dy
+            if 0 <= nx < w and 0 <= ny < h:
+                idx = ny * w + nx
+                if not visited[idx] and is_white(nx, ny):
+                    visited[idx] = 1
+                    q.append((nx, ny))
+    bbox = im.getbbox()
+    if bbox is not None:
+        im = im.crop(bbox)
+    return im
+
+
+def bake_gui(src_root: Path, stage_dir: Path) -> list:
+    """Bake Steam-original GUI textures for persistent UI slots (with luma/dewhite/9-slice prep)."""
     stage_dir.mkdir(parents=True, exist_ok=True)
     done = []
-    for rel, name, tw, th, crop_border in GUI_TEXTURES:
+    for rel, name, tw, th, mode in GUI_TEXTURES:
         src = src_root / rel
         if not src.is_file():
             print(f"[WARN] GUI source missing, skipped: {src}")
             continue
         with Image.open(src) as im:
             alpha = has_meaningful_alpha(im)
-            im = im.convert("RGBA")
-            if crop_border:
-                # Drop the fully transparent border (e.g. textbox.png's
-                # 150px left/right + 30px top padding) so the visible art
-                # fills the target size after scaling.
-                bbox = im.getbbox()
-                if bbox is not None:
-                    im = im.crop(bbox)
+            if mode == "luma":
+                im = luminance_to_alpha(im)
+                alpha = True
+            elif mode == "dewhite":
+                im = flood_remove_white_border(im)
+                alpha = True
+            elif mode == "darken":
+                im = im.convert("RGB")
+                im = im.point(lambda v: int(v * 0.24))
+                alpha = False
+            elif mode == "etc1":
+                im = im.convert("RGB")
+                alpha = False
+            else:
+                im = im.convert("RGBA")
+                if mode == "crop":
+                    bbox = im.getbbox()
+                    if bbox is not None:
+                        im = im.crop(bbox)
             if im.size != (tw, th):
                 im = im.resize((tw, th), Image.Resampling.LANCZOS)
-                # Light sharpening to recover crispness lost to the downscale.
-                im = im.filter(ImageFilter.UnsharpMask(radius=1.2, percent=55, threshold=2))
+                if mode != "darken":
+                    im = im.filter(ImageFilter.UnsharpMask(radius=1.1, percent=45, threshold=2))
             dst_png = stage_dir / f"{name}.png"
             dst_t3s = stage_dir / f"{name}.t3s"
             im.save(dst_png, format="PNG", optimize=True)
-            # rgba8888: no block compression, transparent edges stay artifact-free.
-            dst_t3s.write_text(f"--atlas -f rgba8888 -z auto -q high\n{dst_png.name}\n", encoding="utf-8")
+            fmt = "etc1" if mode in ("etc1", "darken") else "rgba8888"
+            dst_t3s.write_text(f"--atlas -f {fmt} -z auto -q high\n{dst_png.name}\n", encoding="utf-8")
         done.append({"name": name, "rel_path": rel, "size": [tw, th], "has_alpha": alpha,
-                     "format": "rgba8888", "t3x_name": f"{name}.t3x"})
+                     "format": fmt, "t3x_name": f"{name}.t3x"})
     return done
 
 
@@ -143,8 +228,8 @@ def main() -> None:
     p.add_argument("--out-dir", type=Path, default=root / "baked_romfs")
     p.add_argument("--max-w", type=int, default=400)
     p.add_argument("--max-h", type=int, default=240)
-    p.add_argument("--thumb-w", type=int, default=100)
-    p.add_argument("--thumb-h", type=int, default=56)
+    p.add_argument("--thumb-w", type=int, default=96)
+    p.add_argument("--thumb-h", type=int, default=54)
     p.add_argument("--gui-only", action="store_true",
                    help="only bake the 8 core GUI UI textures (gui_*.t3s)")
     args = p.parse_args()

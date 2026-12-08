@@ -1,146 +1,12 @@
 #!/usr/bin/env python3
-"""Generate native 3DS Home Menu assets (48x48 SMDH icon, 256x128 banner, 3s BGM WAV, RSF)."""
+"""Generate native 3DS Home Menu assets (48x48 SMDH icon, 256x128 banner, 3s BGM WAV).
+
+The RSF is intentionally not generated here: assets_native/zato.rsf is the
+single source of truth for makerom AccessControlInfo / SystemControlInfo.
+"""
 import subprocess
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
-
-RSF_TEMPLATE = """BasicInfo:
-  Title                   : "Z.A.T.O."
-  CompanyCode             : "00"
-  ProductCode             : "CTR-P-ZATO"
-  ContentType             : Application
-  Logo                    : Nintendo
-
-TitleInfo:
-  UniqueId                : 0xF5A41
-  Category                : Application
-
-Option:
-  UseOnSD                 : true
-  EnableCompress          : true
-  FreeProductCode         : true
-  EnableCrypt             : false
-  MediaFootPadding        : true
-
-AccessControlInfo:
-  CoreVersion                   : 2
-  DescVersion                   : 2
-  ReleaseKernelMajor            : "02"
-  ReleaseKernelMinor            : "33"
-  UseExtSaveData                : false
-  FileSystemAccess:
-   - DirectSdmc
-  IORegisterMapping:
-   - 1ff50000-1ff57fff
-   - 1ff70000-1ff77fff
-  MemoryMapping:
-   - 1f000000-1f5fffff:r
-  MemoryType                    : Application
-  SystemMode                    : 64MB
-  SystemModeExt                 : 124MB
-  CpuSpeed                      : 804MHz
-  EnableL2Cache                 : true
-  IdealProcessor                : 0
-  AffinityMask                  : 1
-  Priority                      : 16
-  MaxCpu                        : 0x9E
-  HandleTableSize               : 0x200
-  DisableDebug                  : false
-  EnableForceDebug              : false
-  CanWriteSharedPage            : false
-  CanUsePrivilegedPriority      : false
-  CanUseNonAlphabetAndNumber    : false
-  PermitMainFunctionArgument    : false
-  CanShareDeviceMemory          : false
-  RunnableOnSleep               : false
-  SpecialMemoryArrange          : false
-  ServiceAccessControl:
-   - APT:U
-   - cfg:u
-   - dsp::DSP
-   - fs:USER
-   - gsp::Gpu
-   - hid:USER
-   - ndm:u
-   - ptm:u
-  SystemCallAccess:
-    ControlMemory: 1
-    QueryMemory: 2
-    ExitProcess: 3
-    GetProcessAffinityMask: 4
-    SetProcessAffinityMask: 5
-    GetProcessIdealProcessor: 6
-    SetProcessIdealProcessor: 7
-    CreateThread: 8
-    ExitThread: 9
-    SleepThread: 10
-    GetThreadPriority: 11
-    SetThreadPriority: 12
-    GetThreadAffinityMask: 13
-    SetThreadAffinityMask: 14
-    GetThreadIdealProcessor: 15
-    SetThreadIdealProcessor: 16
-    GetCurrentProcessorNumber: 17
-    Run: 18
-    CreateMutex: 19
-    ReleaseMutex: 20
-    CreateSemaphore: 21
-    ReleaseSemaphore: 22
-    CreateEvent: 23
-    SignalEvent: 24
-    ClearEvent: 25
-    CreateTimer: 26
-    SetTimer: 27
-    CancelTimer: 28
-    ClearTimer: 29
-    CreateMemoryBlock: 30
-    MapMemoryBlock: 31
-    UnmapMemoryBlock: 32
-    CreateAddressArbiter: 33
-    ArbitrateAddress: 34
-    CloseHandle: 35
-    WaitSynchronization1: 36
-    WaitSynchronizationN: 37
-    SignalAndWait: 38
-    DuplicateHandle: 39
-    GetSystemTick: 40
-    GetHandleInfo: 41
-    GetSystemInfo: 42
-    GetProcessInfo: 43
-    GetThreadInfo: 44
-    ConnectToPort: 45
-    SendSyncRequest1: 46
-    SendSyncRequest2: 47
-    SendSyncRequest3: 48
-    SendSyncRequest4: 49
-    SendSyncRequest: 50
-    OpenProcess: 51
-    OpenThread: 52
-    GetProcessId: 53
-    GetProcessIdOfThread: 54
-    GetThreadId: 55
-    GetResourceLimit: 56
-    GetResourceLimitLimitValues: 57
-    GetResourceLimitCurrentValues: 58
-    GetThreadContext: 59
-    Break: 60
-    OutputDebugString: 61
-    ControlPerformanceCounter: 62
-    InvalidateProcessDataCache: 82
-    StoreProcessDataCache: 83
-    FlushProcessDataCache: 84
-
-SystemControlInfo:
-  SaveDataSize: 1M
-  RemasterVersion: 1
-  StackSize: 0x40000
-  Dependency:
-    cfg: 0x0004013000001702L
-    dsp: 0x0004013000001A02L
-    gsp: 0x0004013000001C02L
-    hid: 0x0004013000001D02L
-    ptm: 0x0004013000002202L
-"""
 
 
 def main() -> None:
@@ -231,10 +97,8 @@ def main() -> None:
         subprocess.run(cmd, check=True)
         print(f"[BANNER] Audio (2.4s 16kHz mono) -> {banner_wav} (from {src_bgm.name})")
 
-    # 4. Write RSF for makerom CIA packaging (New 3DS 804MHz + L2 + 124MB enabled)
-    rsf_out = out / "zato.rsf"
-    rsf_out.write_text(RSF_TEMPLATE, encoding="utf-8")
-    print(f"[BANNER] RSF -> {rsf_out}")
+    # 4. RSF is maintained solely at assets_native/zato.rsf (never overwritten here).
+    print("[banner_assets] RSF is maintained solely at assets_native/zato.rsf (skipped generation).")
 
 
 if __name__ == "__main__":

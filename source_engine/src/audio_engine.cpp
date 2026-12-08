@@ -14,15 +14,18 @@ constexpr int BGM_CH = 0;
 constexpr int SFX_CH_BASE = 3;
 static constexpr int kSfxPoolSize = 4;
 constexpr int SFX_CH_LAST = SFX_CH_BASE + kSfxPoolSize - 1;
-constexpr size_t PCM_BUF_SAMPLES = 16384; // stereo sample frames per NDSP buffer
-constexpr size_t PCM_BUF_BYTES   = PCM_BUF_SAMPLES * 4;
-constexpr size_t SFX_SLOT_BYTES  = 256 * 1024; // 256 KB x 4 slots = 1 MB linear
+constexpr size_t PCM_BUF_SAMPLES = 16384; // stereo sample frames per NDSP buffer / CSND half-ring
+constexpr size_t PCM_BUF_BYTES   = PCM_BUF_SAMPLES * 4; // 64 KiB
+constexpr size_t CSND_RING_HALF_SAMPLES = PCM_BUF_SAMPLES;
+constexpr size_t CSND_RING_SAMPLES      = CSND_RING_HALF_SAMPLES * 2; // 32768 samples per mono channel
+constexpr size_t CSND_RING_BYTES        = CSND_RING_SAMPLES * sizeof(int16_t); // 64 KiB per channel (128 KiB L+R)
+constexpr size_t SFX_SLOT_BYTES  = 256 * 1024; // 256 KB per slot
 constexpr size_t SFX_MAX_SAMPLES = SFX_SLOT_BYTES / 4; // worst-case stereo PCM16 frames
 
 // Standard IMA-ADPCM step & index tables (4-bit IMA-ADPCM @ 24 kHz)
 constexpr int8_t kIndexTable[16] = {
     -1, -1, -1, -1, 2, 4, 6, 8,
-    -1, -1, -1, -1, 2, 4, 6, 8
+    -1, -1, -1, -1, 2, 4, 6, 8,
 };
 
 constexpr int16_t kStepTable[89] = {
@@ -101,10 +104,16 @@ struct StreamState {
     uint32_t cursor = 0;
     bool loop = true;
     bool playing = false;
-    bool eof = false; // non-looping source exhausted; drain queued buffers first
+    bool eof = false;
     ndspWaveBuf bufs[2];
-    uint8_t* linear_mem = nullptr;
+    uint8_t* linear_mem = nullptr; // 128 KiB: NDSP 2x64KiB OR CSND 64KiB L + 64KiB R
     std::vector<uint8_t> block_scratch;
+    std::vector<int16_t> interleave_scratch; // regular heap scratch for CSND deinterleaving
+    // CSND ring-buffer streaming state
+    u64 csnd_start_tick = 0;
+    u64 csnd_suspend_tick = 0;
+    int csnd_last_half = 0;
+    int csnd_drain_halves = 0;
 };
 
 struct SfxSlot {
@@ -112,11 +121,12 @@ struct SfxSlot {
     ndspWaveBuf buf{};
     int16_t* linear_mem = nullptr;
     bool     playing = false;
-    float    gain = 1.0f;          // fade multiplier applied on top of sound_vol_
+    float    gain = 1.0f;
     float    fade_target = 1.0f;
-    float    fade_rate = 0.0f;    // gain units per second
+    float    fade_rate = 0.0f;
     bool     stop_pending = false;
-    uint32_t seq = 0;             // allocation order for FIFO preemption
+    uint32_t seq = 0;
+    u64      csnd_end_tick = 0;
 };
 
 StreamState g_bgm;
@@ -131,36 +141,68 @@ void resetSfxSlot(SfxSlot& slot) {
     slot.fade_target = 1.0f;
     slot.fade_rate = 0.0f;
     slot.stop_pending = false;
+    slot.csnd_end_tick = 0;
 }
 
-void applySfxMix(int ch, float vol) {
+void applySfxMix(AudioBackendKind backend, int ch, float vol) {
     if (ch < 0) return;
-    if (vol < 0.0f) vol = 0.0f;
-    if (vol > 1.0f) vol = 1.0f;
-    float mix[12] = {0};
-    mix[0] = vol;
-    mix[1] = vol;
-    ndspChnSetMix(ch, mix);
+    vol = std::clamp(vol, 0.0f, 1.0f);
+    if (backend == AudioBackendKind::Ndsp) {
+        float mix[12] = {0};
+        mix[0] = vol;
+        mix[1] = vol;
+        ndspChnSetMix(ch, mix);
+    } else if (backend == AudioBackendKind::Csnd) {
+        CSND_SetVol(static_cast<u32>(ch), CSND_VOL(vol, 0.0f), 0);
+        csndExecCmds(false);
+    }
 }
 
-// Free slot first; when all four are busy, steal the oldest (FIFO/LRU).
-SfxSlot* acquireSfxSlot() {
+void stopSfxChannel(AudioBackendKind backend, int ch) {
+    if (ch < 0) return;
+    if (backend == AudioBackendKind::Ndsp) {
+        ndspChnWaveBufClear(ch);
+    } else if (backend == AudioBackendKind::Csnd) {
+        CSND_SetPlayStateR(static_cast<u32>(ch), 0);
+        csndExecCmds(false);
+    }
+}
+
+bool isSfxSlotDone(AudioBackendKind backend, const SfxSlot& slot) {
+    if (!slot.playing) return true;
+    if (backend == AudioBackendKind::Ndsp) {
+        return slot.buf.status == NDSP_WBUF_DONE;
+    }
+    if (backend == AudioBackendKind::Csnd) {
+        if (slot.csnd_end_tick != 0 && svcGetSystemTick() >= slot.csnd_end_tick) {
+            return true;
+        }
+        u8 active = 0;
+        if (R_SUCCEEDED(csndIsPlaying(static_cast<u32>(slot.ch), &active)) && active == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Free slot first; when all allocated slots are busy, steal the oldest (FIFO/LRU).
+SfxSlot* acquireSfxSlot(AudioBackendKind backend) {
     for (SfxSlot& slot : g_sfx) {
-        if (!slot.linear_mem) continue;
+        if (!slot.linear_mem || slot.ch < 0) continue;
         if (!slot.playing) return &slot;
-        if (slot.buf.status == NDSP_WBUF_DONE) {
-            ndspChnWaveBufClear(slot.ch);
+        if (isSfxSlotDone(backend, slot)) {
+            stopSfxChannel(backend, slot.ch);
             resetSfxSlot(slot);
             return &slot;
         }
     }
     SfxSlot* oldest = nullptr;
     for (SfxSlot& slot : g_sfx) {
-        if (!slot.linear_mem) continue;
+        if (!slot.linear_mem || slot.ch < 0) continue;
         if (!oldest || slot.seq < oldest->seq) oldest = &slot;
     }
     if (!oldest) return nullptr;
-    ndspChnWaveBufClear(oldest->ch);
+    stopSfxChannel(backend, oldest->ch);
     resetSfxSlot(*oldest);
     return oldest;
 }
@@ -219,14 +261,14 @@ bool parseWav(FILE* f, WavInfo& st) {
     return got_fmt && got_data && st.sample_rate > 0 && (st.format_tag == 1 || st.format_tag == 0x0011);
 }
 
-bool fillBuffer(StreamState& st, int idx) {
-    if (!st.fp || !st.playing || !st.linear_mem || st.wav.channels == 0) return false;
-    int16_t* dst_pcm = reinterpret_cast<int16_t*>(st.linear_mem + idx * PCM_BUF_BYTES);
+// Shared stream decoder: fills up to max_frames of interleaved PCM16 (1 or 2 channels).
+size_t decodeStreamFrames(StreamState& st, int16_t* dst_pcm, size_t max_frames) {
+    if (!st.fp || !st.playing || st.wav.channels == 0) return 0;
     size_t total_frames = 0;
 
     if (st.wav.format_tag == 0x0011 && st.wav.channels == 2 && st.wav.block_align >= 8) {
         if (st.block_scratch.size() < st.wav.block_align) st.block_scratch.resize(st.wav.block_align);
-        while (total_frames + 1024 <= PCM_BUF_SAMPLES) {
+        while (total_frames + 1024 <= max_frames) {
             uint32_t rem = (st.cursor < st.wav.data_size) ? (st.wav.data_size - st.cursor) : 0;
             if (rem < st.wav.block_align) {
                 if (st.loop && st.wav.data_size >= st.wav.block_align) {
@@ -242,11 +284,11 @@ bool fillBuffer(StreamState& st, int idx) {
             st.cursor += static_cast<uint32_t>(n);
             total_frames += decodeStereoImaBlock(
                 st.block_scratch.data(), st.wav.block_align,
-                dst_pcm + total_frames * 2, PCM_BUF_SAMPLES - total_frames);
+                dst_pcm + total_frames * 2, max_frames - total_frames);
         }
     } else {
         uint8_t* dst = reinterpret_cast<uint8_t*>(dst_pcm);
-        size_t want = PCM_BUF_BYTES;
+        size_t want = max_frames * st.wav.channels * sizeof(int16_t);
         size_t got = 0;
         while (got < want) {
             uint32_t rem = (st.cursor < st.wav.data_size) ? (st.wav.data_size - st.cursor) : 0;
@@ -265,14 +307,21 @@ bool fillBuffer(StreamState& st, int idx) {
             got += n;
             st.cursor += static_cast<uint32_t>(n);
         }
-        total_frames = got / (st.wav.channels * 2);
+        total_frames = got / (st.wav.channels * sizeof(int16_t));
     }
+    return total_frames;
+}
+
+bool fillNdspBuffer(StreamState& st, int idx) {
+    if (!st.fp || !st.playing || !st.linear_mem || st.wav.channels == 0) return false;
+    int16_t* dst_pcm = reinterpret_cast<int16_t*>(st.linear_mem + idx * PCM_BUF_BYTES);
+    size_t total_frames = decodeStreamFrames(st, dst_pcm, PCM_BUF_SAMPLES);
 
     if (total_frames == 0) {
-        if (!st.loop) st.eof = true; // stop refilling; update() drains then finishes
+        if (!st.loop) st.eof = true;
         return false;
     }
-    size_t out_bytes = total_frames * st.wav.channels * 2;
+    size_t out_bytes = total_frames * st.wav.channels * sizeof(int16_t);
     memset(&st.bufs[idx], 0, sizeof(ndspWaveBuf));
     st.bufs[idx].data_vaddr = dst_pcm;
     st.bufs[idx].nsamples = static_cast<u32>(total_frames);
@@ -282,9 +331,66 @@ bool fillBuffer(StreamState& st, int idx) {
     return true;
 }
 
+bool fillCsndHalf(StreamState& st, int half_idx, bool stereo_channels) {
+    if (!st.linear_mem) return false;
+    int16_t* ring_l = reinterpret_cast<int16_t*>(st.linear_mem);
+    int16_t* ring_r = reinterpret_cast<int16_t*>(st.linear_mem + CSND_RING_BYTES);
+    int16_t* dst_l = ring_l + half_idx * CSND_RING_HALF_SAMPLES;
+    int16_t* dst_r = ring_r + half_idx * CSND_RING_HALF_SAMPLES;
+
+    size_t total_frames = 0;
+    if (!st.eof && st.fp && st.playing) {
+        if (st.wav.channels == 2) {
+            if (st.interleave_scratch.size() < CSND_RING_HALF_SAMPLES * 2) {
+                st.interleave_scratch.resize(CSND_RING_HALF_SAMPLES * 2);
+            }
+            total_frames = decodeStreamFrames(st, st.interleave_scratch.data(), CSND_RING_HALF_SAMPLES);
+            if (stereo_channels) {
+                for (size_t i = 0; i < total_frames; ++i) {
+                    dst_l[i] = st.interleave_scratch[i * 2 + 0];
+                    dst_r[i] = st.interleave_scratch[i * 2 + 1];
+                }
+            } else {
+                for (size_t i = 0; i < total_frames; ++i) {
+                    int32_t mix = (static_cast<int32_t>(st.interleave_scratch[i * 2 + 0]) +
+                                   static_cast<int32_t>(st.interleave_scratch[i * 2 + 1])) >> 1;
+                    dst_l[i] = static_cast<int16_t>(mix);
+                }
+            }
+        } else {
+            total_frames = decodeStreamFrames(st, dst_l, CSND_RING_HALF_SAMPLES);
+        }
+        if (total_frames < CSND_RING_HALF_SAMPLES && !st.loop) {
+            st.eof = true;
+        }
+    }
+
+    if (total_frames < CSND_RING_HALF_SAMPLES) {
+        size_t rem = CSND_RING_HALF_SAMPLES - total_frames;
+        memset(dst_l + total_frames, 0, rem * sizeof(int16_t));
+        if (stereo_channels && st.wav.channels == 2) {
+            memset(dst_r + total_frames, 0, rem * sizeof(int16_t));
+        }
+    }
+
+    CSND_FlushDataCache(dst_l, CSND_RING_HALF_SAMPLES * sizeof(int16_t));
+    if (stereo_channels && st.wav.channels == 2) {
+        CSND_FlushDataCache(dst_r, CSND_RING_HALF_SAMPLES * sizeof(int16_t));
+    }
+    return total_frames > 0;
+}
+
 } // namespace
 
-bool AudioEngine::init() {
+const char* AudioEngine::backendName() const {
+    switch (backend_) {
+        case AudioBackendKind::Ndsp: return "NDSP";
+        case AudioBackendKind::Csnd: return "CSND";
+        default: return "NONE";
+    }
+}
+
+bool AudioEngine::initNdsp() {
     if (R_FAILED(ndspInit())) {
         return false;
     }
@@ -298,27 +404,94 @@ bool AudioEngine::init() {
     }
 
     g_bgm.linear_mem = static_cast<uint8_t*>(linearAlloc(PCM_BUF_BYTES * 2));
-    bool alloc_ok = (g_bgm.linear_mem != nullptr);
+    if (!g_bgm.linear_mem) {
+        ndspExit();
+        return false;
+    }
+
+    // Tiered linear heap allocation: preserve BGM even if SFX slots degrade (4 -> 2 -> 1 -> 0).
+    sfx_slot_count_ = 0;
     for (int i = 0; i < kSfxPoolSize; ++i) {
         g_sfx[i].ch = SFX_CH_BASE + i;
         g_sfx[i].linear_mem = static_cast<int16_t*>(linearAlloc(SFX_SLOT_BYTES));
-        if (!g_sfx[i].linear_mem) alloc_ok = false;
+        if (!g_sfx[i].linear_mem) {
+            g_sfx[i].ch = -1;
+            break;
+        }
+        resetSfxSlot(g_sfx[i]);
+        sfx_slot_count_++;
     }
-    if (!alloc_ok) {
-        // Stop NDSP before releasing DMA-visible linear memory.
-        ndspExit();
-        if (g_bgm.linear_mem) {
-            linearFree(g_bgm.linear_mem);
-            g_bgm.linear_mem = nullptr;
-        }
-        for (SfxSlot& slot : g_sfx) {
-            if (slot.linear_mem) {
-                linearFree(slot.linear_mem);
-                slot.linear_mem = nullptr;
-            }
-        }
+    backend_ = AudioBackendKind::Ndsp;
+    return true;
+}
+
+bool AudioEngine::initCsnd() {
+    if (R_FAILED(csndInit())) {
         return false;
     }
+
+    // Collect available hardware CSND channels from csndChannels bitmask (bits 8..31).
+    int avail[32];
+    int avail_count = 0;
+    for (int ch = 8; ch < CSND_NUM_CHANNELS; ++ch) {
+        if (csndChannels & BIT(ch)) {
+            avail[avail_count++] = ch;
+        }
+    }
+    if (avail_count < 1) {
+        csndExit();
+        return false;
+    }
+
+    int idx = 0;
+    csnd_bgm_ch_l_ = avail[idx++];
+    csnd_bgm_ch_r_ = (idx < avail_count) ? avail[idx++] : -1;
+    csnd_vid_ch_l_ = (idx < avail_count) ? avail[idx++] : -1;
+    csnd_vid_ch_r_ = (idx < avail_count) ? avail[idx++] : -1;
+
+    g_bgm.linear_mem = static_cast<uint8_t*>(linearAlloc(CSND_RING_BYTES * 2));
+    if (!g_bgm.linear_mem) {
+        csndExit();
+        csnd_bgm_ch_l_ = csnd_bgm_ch_r_ = csnd_vid_ch_l_ = csnd_vid_ch_r_ = -1;
+        return false;
+    }
+    memset(g_bgm.linear_mem, 0, CSND_RING_BYTES * 2);
+
+    sfx_slot_count_ = 0;
+    for (int i = 0; i < kSfxPoolSize && idx < avail_count; ++i) {
+        g_sfx[i].linear_mem = static_cast<int16_t*>(linearAlloc(SFX_SLOT_BYTES));
+        if (!g_sfx[i].linear_mem) {
+            g_sfx[i].ch = -1;
+            break;
+        }
+        g_sfx[i].ch = avail[idx++];
+        resetSfxSlot(g_sfx[i]);
+        sfx_slot_count_++;
+    }
+
+    backend_ = AudioBackendKind::Csnd;
+    return true;
+}
+
+bool AudioEngine::init() {
+    if (initialized_) return true;
+
+    for (SfxSlot& slot : g_sfx) {
+        slot.ch = -1;
+        slot.linear_mem = nullptr;
+        resetSfxSlot(slot);
+    }
+    csnd_bgm_ch_l_ = csnd_bgm_ch_r_ = csnd_vid_ch_l_ = csnd_vid_ch_r_ = -1;
+    backend_ = AudioBackendKind::None;
+    sfx_slot_count_ = 0;
+
+    if (!initNdsp()) {
+        if (!initCsnd()) {
+            backend_ = AudioBackendKind::None;
+            return false;
+        }
+    }
+
     // Optional fallback manifest; ScriptVM overrides via setManifest().
     loadManifest(manifest_, "romfs:/snd_manifest.zstr");
     g_last_tick = svcGetSystemTick();
@@ -327,7 +500,7 @@ bool AudioEngine::init() {
     fade_rate_    = 1000.0f;
     stop_pending_ = false;
     music_gain_   = 1.0f;
-    initialized_ = true;
+    initialized_  = true;
     applyMusicVolume();
     setSoundVolume(sound_vol_);
     return true;
@@ -344,17 +517,31 @@ const std::string& AudioEngine::trackName(uint32_t audio_id) const {
 
 void AudioEngine::applyMusicVolume() {
     if (!initialized_) return;
-    float vol = music_vol_ * music_gain_;
-    if (vol < 0.0f) vol = 0.0f;
-    if (vol > 1.0f) vol = 1.0f;
-    float mix[12] = {0};
-    mix[0] = vol;
-    mix[1] = vol;
-    ndspChnSetMix(BGM_CH, mix);
+    float vol = std::clamp(music_vol_ * music_gain_, 0.0f, 1.0f);
+    if (backend_ == AudioBackendKind::Ndsp) {
+        float mix[12] = {0};
+        mix[0] = vol;
+        mix[1] = vol;
+        ndspChnSetMix(BGM_CH, mix);
+    } else if (backend_ == AudioBackendKind::Csnd && g_bgm.playing) {
+        if (g_bgm.wav.channels == 2 && csnd_bgm_ch_r_ >= 0) {
+            CSND_SetVol(static_cast<u32>(csnd_bgm_ch_l_), CSND_VOL(vol, -1.0f), 0);
+            CSND_SetVol(static_cast<u32>(csnd_bgm_ch_r_), CSND_VOL(vol, +1.0f), 0);
+        } else if (csnd_bgm_ch_l_ >= 0) {
+            CSND_SetVol(static_cast<u32>(csnd_bgm_ch_l_), CSND_VOL(vol, 0.0f), 0);
+        }
+        csndExecCmds(false);
+    }
 }
 
 void AudioEngine::doStopMusic() {
-    ndspChnWaveBufClear(BGM_CH);
+    if (backend_ == AudioBackendKind::Ndsp) {
+        ndspChnWaveBufClear(BGM_CH);
+    } else if (backend_ == AudioBackendKind::Csnd) {
+        if (csnd_bgm_ch_l_ >= 0) CSND_SetPlayStateR(static_cast<u32>(csnd_bgm_ch_l_), 0);
+        if (csnd_bgm_ch_r_ >= 0) CSND_SetPlayStateR(static_cast<u32>(csnd_bgm_ch_r_), 0);
+        csndExecCmds(true);
+    }
     if (g_bgm.fp) {
         fclose(g_bgm.fp);
         g_bgm.fp = nullptr;
@@ -362,6 +549,7 @@ void AudioEngine::doStopMusic() {
     g_bgm.playing = false;
     g_bgm.eof = false;
     g_bgm.cursor = 0;
+    g_bgm.csnd_drain_halves = 0;
     current_bgm_  = 0xFFFFFFFF;
     stop_pending_ = false;
     fade_target_  = 1.0f;
@@ -372,12 +560,23 @@ void AudioEngine::doStopMusic() {
 void AudioEngine::shutdown() {
     if (!initialized_) return;
 
-    // 1) Stop BGM and all SFX channels while NDSP is still alive.
-    ndspChnWaveBufClear(BGM_CH);
-    for (SfxSlot& slot : g_sfx) {
-        ndspChnWaveBufClear(slot.ch);
-        resetSfxSlot(slot);
+    // 1) Stop BGM and all SFX channels while backend is still alive.
+    if (backend_ == AudioBackendKind::Ndsp) {
+        ndspChnWaveBufClear(BGM_CH);
+        for (SfxSlot& slot : g_sfx) {
+            if (slot.ch >= 0) ndspChnWaveBufClear(slot.ch);
+            resetSfxSlot(slot);
+        }
+    } else if (backend_ == AudioBackendKind::Csnd) {
+        if (csnd_bgm_ch_l_ >= 0) CSND_SetPlayStateR(static_cast<u32>(csnd_bgm_ch_l_), 0);
+        if (csnd_bgm_ch_r_ >= 0) CSND_SetPlayStateR(static_cast<u32>(csnd_bgm_ch_r_), 0);
+        for (SfxSlot& slot : g_sfx) {
+            if (slot.ch >= 0) CSND_SetPlayStateR(static_cast<u32>(slot.ch), 0);
+            resetSfxSlot(slot);
+        }
+        csndExecCmds(true);
     }
+
     g_bgm.playing = false;
     g_bgm.eof = false;
     g_bgm.cursor = 0;
@@ -388,8 +587,12 @@ void AudioEngine::shutdown() {
     fade_rate_    = 1000.0f;
     music_gain_   = 1.0f;
 
-    // 2) Tear down NDSP before freeing DMA-visible linear memory.
-    ndspExit();
+    // 2) Tear down backend before freeing DMA-visible linear memory.
+    if (backend_ == AudioBackendKind::Ndsp) {
+        ndspExit();
+    } else if (backend_ == AudioBackendKind::Csnd) {
+        csndExit();
+    }
 
     // 3) Release linear buffers, then close the stream file handle.
     if (g_bgm.linear_mem) {
@@ -401,42 +604,44 @@ void AudioEngine::shutdown() {
             linearFree(slot.linear_mem);
             slot.linear_mem = nullptr;
         }
+        slot.ch = -1;
     }
     if (g_bgm.fp) {
         fclose(g_bgm.fp);
         g_bgm.fp = nullptr;
     }
+    g_bgm.interleave_scratch.clear();
+    csnd_bgm_ch_l_ = csnd_bgm_ch_r_ = csnd_vid_ch_l_ = csnd_vid_ch_r_ = -1;
+    sfx_slot_count_ = 0;
+    backend_ = AudioBackendKind::None;
     initialized_ = false;
 }
 
-void AudioEngine::playMusic(uint32_t audio_id, uint32_t fade_ms, bool loop) {
-    if (!initialized_ || audio_id >= manifest_.size()) return;
-    if (audio_id == current_bgm_ && g_bgm.playing) return;
+bool AudioEngine::playMusic(uint32_t audio_id, uint32_t fade_ms, bool loop) {
+    if (!initialized_ || audio_id >= manifest_.size()) return false;
+    if (audio_id == current_bgm_ && g_bgm.playing) return true;
 
     // Hard-switch any previous track (fades do not cross between files).
     doStopMusic();
     memset(g_bgm.bufs, 0, sizeof(g_bgm.bufs));
 
     FILE* f = fopen(manifest_[audio_id].c_str(), "rb");
-    if (!f) return;
+    if (!f) return false;
 
     if (!parseWav(f, g_bgm.wav) || g_bgm.wav.channels == 0 || g_bgm.wav.channels > 2 ||
         (g_bgm.wav.format_tag == 0x0011 &&
          (g_bgm.wav.channels != 2 || g_bgm.wav.block_align < 8))) {
         fclose(f);
-        return;
+        return false;
     }
     fseek(f, g_bgm.wav.data_offset, SEEK_SET);
     g_bgm.fp = f;
     g_bgm.cursor = 0;
     g_bgm.loop = loop;
     g_bgm.playing = true;
+    g_bgm.eof = false;
     current_bgm_ = audio_id;
 
-    ndspChnSetRate(BGM_CH, static_cast<float>(g_bgm.wav.sample_rate));
-    ndspChnSetFormat(BGM_CH, g_bgm.wav.channels == 2 ? NDSP_FORMAT_STEREO_PCM16 : NDSP_FORMAT_MONO_PCM16);
-
-    // Smooth fade-in from silence (fade_ms == 0 -> instant start).
     if (fade_ms > 0) {
         music_gain_  = 0.0f;
         fade_target_ = 1.0f;
@@ -447,12 +652,52 @@ void AudioEngine::playMusic(uint32_t audio_id, uint32_t fade_ms, bool loop) {
         fade_rate_   = 1000.0f;
     }
     stop_pending_ = false;
-    applyMusicVolume();
 
-    g_bgm.eof = false;
-    bool got0 = fillBuffer(g_bgm, 0);
-    bool got1 = got0 && fillBuffer(g_bgm, 1);
-    if (!got0 || !got1) g_bgm.eof = true; // empty/short source: finish cleanly
+    if (backend_ == AudioBackendKind::Ndsp) {
+        ndspChnSetRate(BGM_CH, static_cast<float>(g_bgm.wav.sample_rate));
+        ndspChnSetFormat(BGM_CH, g_bgm.wav.channels == 2 ? NDSP_FORMAT_STEREO_PCM16 : NDSP_FORMAT_MONO_PCM16);
+        applyMusicVolume();
+
+        bool got0 = fillNdspBuffer(g_bgm, 0);
+        bool got1 = got0 && fillNdspBuffer(g_bgm, 1);
+        if (!got0) {
+            doStopMusic();
+            return false;
+        }
+        if (!got1) g_bgm.eof = true;
+        return true;
+    }
+
+    if (backend_ == AudioBackendKind::Csnd) {
+        bool stereo_ch = (g_bgm.wav.channels == 2 && csnd_bgm_ch_r_ >= 0);
+        bool got0 = fillCsndHalf(g_bgm, 0, stereo_ch);
+        if (!got0) {
+            doStopMusic();
+            return false;
+        }
+        fillCsndHalf(g_bgm, 1, stereo_ch);
+
+        float vol = std::clamp(music_vol_ * music_gain_, 0.0f, 1.0f);
+        uint8_t* ring_l = g_bgm.linear_mem;
+        uint8_t* ring_r = g_bgm.linear_mem + CSND_RING_BYTES;
+        u32 flags = SOUND_REPEAT | SOUND_FORMAT_16BIT | SOUND_LINEAR_INTERP;
+        if (stereo_ch) {
+            csndPlaySound(csnd_bgm_ch_l_, flags, g_bgm.wav.sample_rate, vol, -1.0f,
+                          ring_l, ring_l, static_cast<u32>(CSND_RING_BYTES));
+            csndPlaySound(csnd_bgm_ch_r_, flags, g_bgm.wav.sample_rate, vol, +1.0f,
+                          ring_r, ring_r, static_cast<u32>(CSND_RING_BYTES));
+        } else {
+            csndPlaySound(csnd_bgm_ch_l_, flags, g_bgm.wav.sample_rate, vol, 0.0f,
+                          ring_l, ring_l, static_cast<u32>(CSND_RING_BYTES));
+        }
+        g_bgm.csnd_start_tick = svcGetSystemTick();
+        g_bgm.csnd_last_half = 0;
+        g_bgm.csnd_drain_halves = 0;
+        return true;
+    }
+
+    doStopMusic();
+    return false;
 }
 
 void AudioEngine::stopMusic(uint32_t fade_ms) {
@@ -461,14 +706,13 @@ void AudioEngine::stopMusic(uint32_t fade_ms) {
         doStopMusic();
         return;
     }
-    // Smooth fade-out; update() finishes with doStopMusic() at zero gain.
     fade_target_  = 0.0f;
     fade_rate_    = 1000.0f / static_cast<float>(fade_ms);
     stop_pending_ = true;
 }
 
 void AudioEngine::playSound(uint32_t audio_id) {
-    if (!initialized_ || audio_id >= manifest_.size()) return;
+    if (!initialized_ || audio_id >= manifest_.size() || sfx_slot_count_ <= 0) return;
 
     FILE* f = fopen(manifest_[audio_id].c_str(), "rb");
     if (!f) return;
@@ -480,9 +724,8 @@ void AudioEngine::playSound(uint32_t audio_id) {
     }
     fseek(f, wi.data_offset, SEEK_SET);
 
-    // Pick an idle voice, or preempt the oldest one; never silence newer SFX.
-    SfxSlot* slot = acquireSfxSlot();
-    if (!slot || !slot->linear_mem) {
+    SfxSlot* slot = acquireSfxSlot(backend_);
+    if (!slot || !slot->linear_mem || slot->ch < 0) {
         fclose(f);
         return;
     }
@@ -507,7 +750,7 @@ void AudioEngine::playSound(uint32_t audio_id) {
     } else {
         size_t to_read = std::min<size_t>(wi.data_size, SFX_SLOT_BYTES);
         size_t got = fread(slot->linear_mem, 1, to_read, f);
-        total_frames = got / (static_cast<size_t>(wi.channels) * 2);
+        total_frames = got / (static_cast<size_t>(wi.channels) * sizeof(int16_t));
     }
     fclose(f);
 
@@ -516,17 +759,37 @@ void AudioEngine::playSound(uint32_t audio_id) {
         return;
     }
 
-    ndspChnSetRate(slot->ch, static_cast<float>(wi.sample_rate));
-    ndspChnSetFormat(slot->ch, wi.channels == 2 ? NDSP_FORMAT_STEREO_PCM16 : NDSP_FORMAT_MONO_PCM16);
     resetSfxSlot(*slot);
-    applySfxMix(slot->ch, sound_vol_ * slot->gain);
+    if (backend_ == AudioBackendKind::Ndsp) {
+        ndspChnSetRate(slot->ch, static_cast<float>(wi.sample_rate));
+        ndspChnSetFormat(slot->ch, wi.channels == 2 ? NDSP_FORMAT_STEREO_PCM16 : NDSP_FORMAT_MONO_PCM16);
+        applySfxMix(backend_, slot->ch, sound_vol_ * slot->gain);
 
-    memset(&slot->buf, 0, sizeof(ndspWaveBuf));
-    slot->buf.data_vaddr = slot->linear_mem;
-    slot->buf.nsamples = static_cast<u32>(total_frames);
-    slot->buf.looping = false;
-    DSP_FlushDataCache(slot->linear_mem, total_frames * wi.channels * 2);
-    ndspChnWaveBufAdd(slot->ch, &slot->buf);
+        memset(&slot->buf, 0, sizeof(ndspWaveBuf));
+        slot->buf.data_vaddr = slot->linear_mem;
+        slot->buf.nsamples = static_cast<u32>(total_frames);
+        slot->buf.looping = false;
+        DSP_FlushDataCache(slot->linear_mem, total_frames * wi.channels * sizeof(int16_t));
+        ndspChnWaveBufAdd(slot->ch, &slot->buf);
+    } else if (backend_ == AudioBackendKind::Csnd) {
+        // Downmix stereo SFX in-place to mono PCM16 so each SFX uses 1 CSND channel.
+        if (wi.channels == 2) {
+            for (size_t i = 0; i < total_frames; ++i) {
+                int32_t mix = (static_cast<int32_t>(slot->linear_mem[i * 2 + 0]) +
+                               static_cast<int32_t>(slot->linear_mem[i * 2 + 1])) >> 1;
+                slot->linear_mem[i] = static_cast<int16_t>(mix);
+            }
+        }
+        size_t bytes = total_frames * sizeof(int16_t);
+        CSND_FlushDataCache(slot->linear_mem, static_cast<u32>(bytes));
+        float vol = std::clamp(sound_vol_ * slot->gain, 0.0f, 1.0f);
+        csndPlaySound(slot->ch, SOUND_ONE_SHOT | SOUND_FORMAT_16BIT | SOUND_LINEAR_INTERP,
+                      wi.sample_rate, vol, 0.0f,
+                      slot->linear_mem, slot->linear_mem, static_cast<u32>(bytes));
+        u64 dur_ticks = (static_cast<u64>(total_frames) * SYSCLOCK_ARM11) / wi.sample_rate;
+        slot->csnd_end_tick = svcGetSystemTick() + dur_ticks + (SYSCLOCK_ARM11 / 20);
+    }
+
     slot->seq = ++g_sfx_seq;
     slot->playing = true;
 }
@@ -535,7 +798,7 @@ void AudioEngine::stopSound(uint32_t fade_ms) {
     if (!initialized_) return;
     if (fade_ms == 0) {
         for (SfxSlot& slot : g_sfx) {
-            ndspChnWaveBufClear(slot.ch);
+            if (slot.ch >= 0) stopSfxChannel(backend_, slot.ch);
             resetSfxSlot(slot);
         }
         return;
@@ -558,26 +821,29 @@ void AudioEngine::setSoundVolume(float vol) {
     sound_vol_ = std::clamp(vol, 0.0f, 1.0f);
     if (!initialized_) return;
     for (const SfxSlot& slot : g_sfx) {
-        applySfxMix(slot.ch, sound_vol_ * slot.gain);
+        if (slot.ch >= 0 && (backend_ == AudioBackendKind::Ndsp || slot.playing)) {
+            applySfxMix(backend_, slot.ch, sound_vol_ * slot.gain);
+        }
     }
 }
 
 void AudioEngine::update() {
     if (!initialized_ || suspended_) return;
 
-    // Frame dt for fade ramping (update() takes no argument per the header).
     u64 now_tick = svcGetSystemTick();
     float dt = static_cast<float>(now_tick - g_last_tick) / static_cast<float>(SYSCLOCK_ARM11);
     g_last_tick = now_tick;
     if (dt <= 0.0f || dt > 0.25f) dt = 1.0f / 60.0f;
 
-    // ---- SFX voice retirement / fade-out (all 4 pool channels) ----
+    // ---- SFX voice retirement / fade-out ----
     for (SfxSlot& slot : g_sfx) {
-        if (!slot.playing) continue;
-        if (slot.buf.status == NDSP_WBUF_DONE) {
-            ndspChnWaveBufClear(slot.ch);
+        if (!slot.playing || slot.ch < 0) continue;
+        if (isSfxSlotDone(backend_, slot)) {
+            stopSfxChannel(backend_, slot.ch);
             resetSfxSlot(slot);
-            applySfxMix(slot.ch, sound_vol_ * slot.gain);
+            if (backend_ == AudioBackendKind::Ndsp) {
+                applySfxMix(backend_, slot.ch, sound_vol_ * slot.gain);
+            }
             continue;
         }
         if (slot.fade_rate > 0.0f && slot.gain != slot.fade_target) {
@@ -585,10 +851,11 @@ void AudioEngine::update() {
             if (slot.gain < slot.fade_target) slot.gain = std::min(slot.fade_target, slot.gain + step);
             else                              slot.gain = std::max(slot.fade_target, slot.gain - step);
             if (slot.stop_pending && slot.gain <= 0.0f) {
-                ndspChnWaveBufClear(slot.ch);
+                stopSfxChannel(backend_, slot.ch);
                 resetSfxSlot(slot);
+            } else {
+                applySfxMix(backend_, slot.ch, sound_vol_ * slot.gain);
             }
-            applySfxMix(slot.ch, sound_vol_ * slot.gain);
         }
     }
 
@@ -606,57 +873,96 @@ void AudioEngine::update() {
 
     // ---- BGM buffer refill ----
     if (!g_bgm.playing) return;
-    int active = 0;
-    for (int i = 0; i < 2; ++i) {
-        if (!g_bgm.eof && g_bgm.bufs[i].status == NDSP_WBUF_DONE) {
-            fillBuffer(g_bgm, i);
-        }
-        if (g_bgm.bufs[i].status == NDSP_WBUF_PLAYING || g_bgm.bufs[i].status == NDSP_WBUF_QUEUED) {
-            active++;
-        }
-    }
-    if (active == 0) {
-        if (g_bgm.eof) {
-            // EOF reached and every queued buffer is done: retire the voice.
-            ndspChnWaveBufClear(BGM_CH);
-            if (g_bgm.fp) {
-                fclose(g_bgm.fp);
-                g_bgm.fp = nullptr;
+
+    if (backend_ == AudioBackendKind::Ndsp) {
+        int active = 0;
+        for (int i = 0; i < 2; ++i) {
+            if (!g_bgm.eof && g_bgm.bufs[i].status == NDSP_WBUF_DONE) {
+                fillNdspBuffer(g_bgm, i);
             }
-            g_bgm.playing = false;
-            g_bgm.eof = false;
-            g_bgm.cursor = 0;
-            g_bgm.loop = true;
-            stop_pending_ = false;
-            fade_target_  = 1.0f;
-            fade_rate_    = 1000.0f;
-            music_gain_   = 1.0f;
-            applyMusicVolume();
-            return;
+            if (g_bgm.bufs[i].status == NDSP_WBUF_PLAYING || g_bgm.bufs[i].status == NDSP_WBUF_QUEUED) {
+                active++;
+            }
         }
-        // Unexpected gap: refill; a refill that hits EOF must not inflate underruns.
-        fillBuffer(g_bgm, 0);
-        fillBuffer(g_bgm, 1);
-        if (!g_bgm.eof) underrun_count_++;
+        if (active == 0) {
+            if (g_bgm.eof) {
+                doStopMusic();
+                return;
+            }
+            fillNdspBuffer(g_bgm, 0);
+            fillNdspBuffer(g_bgm, 1);
+            if (!g_bgm.eof) underrun_count_++;
+        }
+    } else if (backend_ == AudioBackendKind::Csnd) {
+        u64 elapsed_ticks = (now_tick >= g_bgm.csnd_start_tick) ? (now_tick - g_bgm.csnd_start_tick) : 0;
+        u64 played_samples = (elapsed_ticks * static_cast<u64>(g_bgm.wav.sample_rate)) / SYSCLOCK_ARM11;
+        int cur_half = static_cast<int>((played_samples / CSND_RING_HALF_SAMPLES) & 1u);
+        if (cur_half != g_bgm.csnd_last_half) {
+            int finished_half = g_bgm.csnd_last_half;
+            g_bgm.csnd_last_half = cur_half;
+            bool stereo_ch = (g_bgm.wav.channels == 2 && csnd_bgm_ch_r_ >= 0);
+            if (!g_bgm.eof) {
+                fillCsndHalf(g_bgm, finished_half, stereo_ch);
+            } else {
+                fillCsndHalf(g_bgm, finished_half, stereo_ch); // zero-fill trailing silence
+                g_bgm.csnd_drain_halves++;
+                if (g_bgm.csnd_drain_halves >= 2) {
+                    doStopMusic();
+                }
+            }
+        }
     }
 }
 
 void AudioEngine::onSuspend() {
     if (!initialized_ || suspended_) return;
     suspended_ = true;
-    ndspChnSetPaused(BGM_CH, true);
-    for (const SfxSlot& slot : g_sfx) {
-        ndspChnSetPaused(slot.ch, true);
+    if (backend_ == AudioBackendKind::Ndsp) {
+        ndspChnSetPaused(BGM_CH, true);
+        for (const SfxSlot& slot : g_sfx) {
+            if (slot.ch >= 0) ndspChnSetPaused(slot.ch, true);
+        }
+    } else if (backend_ == AudioBackendKind::Csnd) {
+        g_bgm.csnd_suspend_tick = svcGetSystemTick();
+        if (g_bgm.playing) {
+            if (csnd_bgm_ch_l_ >= 0) CSND_SetPlayState(static_cast<u32>(csnd_bgm_ch_l_), 0);
+            if (csnd_bgm_ch_r_ >= 0) CSND_SetPlayState(static_cast<u32>(csnd_bgm_ch_r_), 0);
+        }
+        for (const SfxSlot& slot : g_sfx) {
+            if (slot.playing && slot.ch >= 0) CSND_SetPlayState(static_cast<u32>(slot.ch), 0);
+        }
+        csndExecCmds(true);
     }
 }
 
 void AudioEngine::onResume() {
     if (!initialized_ || !suspended_) return;
     suspended_ = false;
-    g_last_tick = svcGetSystemTick();
-    if (g_bgm.playing) ndspChnSetPaused(BGM_CH, false);
-    for (const SfxSlot& slot : g_sfx) {
-        if (slot.playing) ndspChnSetPaused(slot.ch, false);
+    u64 now = svcGetSystemTick();
+    g_last_tick = now;
+    if (backend_ == AudioBackendKind::Ndsp) {
+        if (g_bgm.playing) ndspChnSetPaused(BGM_CH, false);
+        for (const SfxSlot& slot : g_sfx) {
+            if (slot.playing && slot.ch >= 0) ndspChnSetPaused(slot.ch, false);
+        }
+    } else if (backend_ == AudioBackendKind::Csnd) {
+        if (now > g_bgm.csnd_suspend_tick) {
+            u64 delta = now - g_bgm.csnd_suspend_tick;
+            g_bgm.csnd_start_tick += delta;
+            for (SfxSlot& slot : g_sfx) {
+                if (slot.playing && slot.csnd_end_tick != 0) slot.csnd_end_tick += delta;
+            }
+        }
+        if (g_bgm.playing) {
+            if (csnd_bgm_ch_l_ >= 0) CSND_SetPlayState(static_cast<u32>(csnd_bgm_ch_l_), 1);
+            if (g_bgm.wav.channels == 2 && csnd_bgm_ch_r_ >= 0) {
+                CSND_SetPlayState(static_cast<u32>(csnd_bgm_ch_r_), 1);
+            }
+        }
+        for (const SfxSlot& slot : g_sfx) {
+            if (slot.playing && slot.ch >= 0) CSND_SetPlayState(static_cast<u32>(slot.ch), 1);
+        }
+        csndExecCmds(true);
     }
 }
 
