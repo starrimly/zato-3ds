@@ -15,7 +15,7 @@
 <p align="center">
   <img alt="平台：全系 6 机种 3DS/2DS" src="https://img.shields.io/badge/Platform-Old%20%26%20New%203DS%2F2DS-A33A3A?style=flat-square">
   <img alt="引擎：C++17 与 libctru" src="https://img.shields.io/badge/Engine-C%2B%2B17%20%26%20libctru-335C81?style=flat-square">
-  <img alt="版本：v2.0.0" src="https://img.shields.io/badge/Release-v2.0.0-E8D47A?style=flat-square">
+  <img alt="版本：v2.1.0" src="https://img.shields.io/badge/Release-v2.1.0-E8D47A?style=flat-square">
   <a href="LICENSE"><img alt="许可证：MIT，仅限代码" src="https://img.shields.io/badge/License-MIT%20%28Code%20Only%29-2F6B4F?style=flat-square"></a>
 </p>
 
@@ -27,18 +27,18 @@
 
 转换在 PC 上离线完成。Python 工具链将剧本编译为 `.zbin` 字节码，生成逐句对齐的 `.zstr` 字符串表，把纹理烘焙成 `.t3x`，并将音频转码为 IMA-ADPCM。3DS 运行时只读取这些烘焙结果，不解析原始脚本，也不做资源格式转换。
 
-## v2.0 机器实测账本（`docs/build_metrics.json`）
+## v2.1 机器实测账本（`docs/build_metrics.json`）
 
 | 维度 | 实测指标 | 说明 |
 | --- | --- | --- |
-| **自研引擎规模** | **7,462 行** C++17 + **5,789 行** Python | 零 Ren'Py 运行时，18 个 C++ 文件 + 17 个离线工具 |
+| **自研引擎规模** | **8,193 行** C++17 + **6,098 行** Python | 零 Ren'Py 运行时，18 个 C++ 文件 + 19 个离线工具 |
 | **剧本字节码** | **17,514 条指令**（`214,319 B`） | 10 章节、13 段动画、46 张 CG 画廊、0 缺失资产 |
 | **双语汉化覆盖** | **11,975 / 11,975（100.0%）** | 首次启动语言初选屏 + 游戏中 `L` 键零延迟切换 |
-| **真宽屏与 3D** | **96 张** `800×240` ETC1 全屏底图（共 528 张 `.t3x`） | 宽屏 1:1 物理子像素直出 + 4 层可调裸眼 3D 视差 |
+| **真宽屏与 3D** | **209 张** `800×240` ETC1 全屏底图（共 528 张 `.t3x`） | 宽屏 1:1 物理子像素直出 + 4 层可调裸眼 3D 视差 |
 | **字库常驻内存** | **4 页图集（4.0 MiB A8）** | 14,411 个字形（从 9 MiB 减半释放 5 MiB+ 内存） |
 | **零静音双音频** | **NDSP 主通道 + CSND 自动回退** | 84 个 24kHz IMA-ADPCM 音频，缺 `dspfirm.cdc` 照样出声 |
 | **全系机种兼容** | **全系列 6 机种单包通吃** | Old 3DS/XL/2DS（64MB Compact 档）+ New 3DS/XL/2DS XL（804MHz Full 档） |
-| **打包与门禁** | **`138.93 MiB` CIA** / `122,928 B` 3D Banner | Gate 1 二进制门禁 & Gate 2 全 17,514 指令无头压测通过 |
+| **打包与门禁** | **`151.79 MiB` CIA** / `122,928 B` 3D Banner | Gate 1 二进制门禁 & Gate 2 全 17,514 指令无头压测通过 |
 
 ## 渲染与硬件
 
@@ -66,7 +66,7 @@
 | `Y` | 自动播放 |
 | `ZL` / `ZR` | 快存 / 快读 |
 | `Start` | 系统菜单（存档槽、章节跳转、画廊、设置） |
-| 长按十字键右 | 快进 |
+| `十字键左 / 右`（或摇杆） | 单步回退 / 前进（可直接跳过转场与暂停），按住即顺滑快退 / 快进 |
 | `Start` + `Select` | 退出到 HOME 菜单或 Homebrew Launcher |
 
 英文台词由本地 Steam 数据生成，不纳入仓库。仓库附带 11,951 句社区简体中文译文，位于 `translations/zh_cn.json`，在构建时写入游戏，运行时不会联网下载。语言切换即时生效，并随游戏设置保存。

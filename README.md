@@ -15,7 +15,7 @@
 <p align="center">
   <img alt="Platform: All 6 3DS/2DS Models" src="https://img.shields.io/badge/Platform-Old%20%26%20New%203DS%2F2DS-A33A3A?style=flat-square">
   <img alt="Engine: C++17 and libctru" src="https://img.shields.io/badge/Engine-C%2B%2B17%20%26%20libctru-335C81?style=flat-square">
-  <img alt="Version: v2.0.0" src="https://img.shields.io/badge/Release-v2.0.0-E8D47A?style=flat-square">
+  <img alt="Version: v2.1.0" src="https://img.shields.io/badge/Release-v2.1.0-E8D47A?style=flat-square">
   <a href="LICENSE"><img alt="License: MIT (code only)" src="https://img.shields.io/badge/License-MIT%20%28Code%20Only%29-2F6B4F?style=flat-square"></a>
 </p>
 
@@ -27,18 +27,18 @@
 
 A Python toolchain does the conversion on the PC. It compiles the game script into `.zbin` bytecode, builds aligned `.zstr` string tables, bakes textures to `.t3x` and encodes audio to IMA-ADPCM. The 3DS only reads the baked formats, so the runtime does no script parsing or asset conversion.
 
-## v2.0 Verified Metrics (`docs/build_metrics.json`)
+## v2.1 Verified Metrics (`docs/build_metrics.json`)
 
 | Metric | Value | Notes |
 | --- | --- | --- |
-| **Native Codebase** | **7,462 LOC** C++17 + **5,789 LOC** Python | 0 Ren'Py runtime, 18 C++ files + 17 toolchain scripts |
+| **Native Codebase** | **8,193 LOC** C++17 + **6,098 LOC** Python | 0 Ren'Py runtime, 18 C++ files + 19 toolchain scripts |
 | **Compiled Script** | **17,514 ops** (`214,319 B`) | 10 chapters, 13 animations, 46 CG gallery entries, 0 missing assets |
 | **Bilingual Localization** | **11,975 / 11,975 (100.0%)** | First-run language selector + instant `[L]` switching |
-| **True Wide & 3D Art** | **96** `800×240` ETC1 BGs/CGs (528 total `.t3x`) | 1:1 physical subpixel wide mode + 4-layer adjustable 3D parallax |
+| **True Wide & 3D Art** | **209** `800×240` ETC1 BGs/CGs (528 total `.t3x`) | 1:1 physical subpixel wide mode + 4-layer adjustable 3D parallax |
 | **Font Memory Budget** | **4 atlas pages (4.0 MiB RAM)** | 14,411 glyphs across 3 regular + wide tiers (reduced from 9 MiB) |
 | **Audio Architecture** | **NDSP + CSND auto-fallback** | 84 IMA-ADPCM WAVs; plays out-of-the-box even without `dspfirm.cdc` |
 | **Hardware Support** | **All 6 3DS/2DS models** | Single New-3DS-Enhanced CIA (`64MB` Compact / `124MB 804MHz` Full) |
-| **Release Package** | **`138.93 MiB` CIA** / `122,928 B` 3D Banner | Gate 1 binary audit & Gate 2 17,514-op headless VM test passed |
+| **Release Package** | **`151.79 MiB` CIA** / `122,928 B` 3D Banner | Gate 1 binary audit & Gate 2 17,514-op headless VM test passed |
 
 ## Rendering and hardware
 
@@ -66,7 +66,7 @@ The lower screen is a touch panel for language, subtitle position, quick save/lo
 | `Y` | Auto-play |
 | `ZL` / `ZR` | Quick save / quick load |
 | `Start` | System menu (save slots, chapter jump, gallery, settings) |
-| Hold `D-Right` | Fast-forward |
+| `D-Left / D-Right` (or Circle Pad) | Step rollback / advance (skips transitions & pauses); hold for fast-rewind / fast-forward |
 | `Start` + `Select` | Exit to the HOME Menu or Homebrew Launcher |
 
 The English lines are produced locally from the Steam data and are not committed. The repository includes a community Simplified Chinese table with 11,951 lines in `translations/zh_cn.json`; it is applied during the build, not downloaded at runtime. Language changes take effect immediately and are saved with the game settings.

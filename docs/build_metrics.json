@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
   "version": "2.0.0",
-  "generated_at_utc": "2026-12-08T14:04:56Z",
-  "git_sha": "f7dacff",
+  "generated_at_utc": "2026-12-08T17:26:37Z",
+  "git_sha": "149c512",
   "codebase": {
     "cpp_files": 18,
-    "cpp_lines": 7462,
-    "python_files": 17,
-    "python_lines": 5789,
-    "total_lines": 13251
+    "cpp_lines": 8193,
+    "python_files": 19,
+    "python_lines": 6098,
+    "total_lines": 14291
   },
   "script": {
     "zbin_version": 2,
@@ -25,26 +25,26 @@
   },
   "assets": {
     "tex_t3x_count": 528,
-    "wide_800x240_tex_count": 96,
-    "tex_t3x_bytes": 8679360,
+    "wide_800x240_tex_count": 209,
+    "tex_t3x_bytes": 15335740,
     "snd_wav_count": 84,
     "snd_wav_bytes": 118057116,
     "thumb_t3x_count": 46,
     "thumb_t3x_bytes": 129734,
-    "vid_bytes": 12841013,
+    "vid_bytes": 19570225,
     "font_pages": 4,
     "font_sizes": 7,
     "font_glyphs": 14411,
     "font_atlas_ram_mib": 4.0,
-    "font_t3x_bytes": 2787568,
+    "font_t3x_bytes": 2769868,
     "font_bin_bytes": 273857
   },
   "artifacts": {
-    "cia_bytes": 145675200,
-    "cia_mib": 138.93,
-    "3dsx_bytes": 144604476,
-    "3dsx_mib": 137.91,
-    "elf_bytes": 668144,
+    "cia_bytes": 159163328,
+    "cia_mib": 151.79,
+    "3dsx_bytes": 157993376,
+    "3dsx_mib": 150.67,
+    "elf_bytes": 10470308,
     "banner_bytes": 122928,
     "banner_within_256k": true
   },
