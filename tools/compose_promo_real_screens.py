@@ -49,8 +49,13 @@ def render_top_screen() -> Image.Image:
     frame_h = box_y - 8 * S
     vx, vy, vw, vh = 6 * S, 4 * S, 388 * S, frame_h
 
-    # Real background inside viewport (crop transparent padding first so it fills edge-to-edge)
-    bg_path = ROOT / "raw_steam_assets" / "images" / "bgs" / "classroom.png"
+    # Real prologue winter-night background inside viewport (crop transparent padding first)
+    bg_candidates = [
+        ROOT / "raw_steam_assets" / "images" / "bgs" / "street2night.png",
+        ROOT / "raw_steam_assets" / "images" / "bgs" / "school_night.png",
+        ROOT / "raw_steam_assets" / "images" / "bgs" / "skydark.png",
+    ]
+    bg_path = next(p for p in bg_candidates if p.exists())
     bg = Image.open(bg_path).convert("RGBA")
     bg_box = bg.getbbox()
     if bg_box:
@@ -58,18 +63,21 @@ def render_top_screen() -> Image.Image:
     bg = bg.resize((vw + 16 * S, vh), Image.Resampling.LANCZOS)
     canvas.paste(bg, (vx - 8 * S, vy))
 
-    # Real character sprite (Ira) bottom-aligned inside viewport
-    spr_candidates = [
-        ROOT / "raw_steam_assets" / "images" / "sprites" / "ira" / "uniform" / "iuglare.png",
-        ROOT / "raw_steam_assets" / "images" / "sprites" / "ira" / "jacket" / "ijglare.png",
-    ]
-    spr_path = next((p for p in spr_candidates if p.exists()), None)
-    if spr_path:
-        spr = Image.open(spr_path).convert("RGBA")
-        scale = min(1.0 * S, vh / max(1, spr.height))
-        sw, sh = int(spr.width * scale), int(spr.height * scale)
-        spr = spr.resize((sw, sh), Image.Resampling.LANCZOS)
-        canvas.alpha_composite(spr, (W // 2 - sw // 2, vy + vh - sh))
+    # Subtle falling snow particles (real snow1.png) inside viewport
+    snow_path = ROOT / "raw_steam_assets" / "images" / "sprites" / "snow" / "snow1.png"
+    if snow_path.exists():
+        snow_raw = Image.open(snow_path).convert("RGBA")
+        flakes = [
+            (46, 24, 5, 190), (112, 42, 4, 165), (168, 18, 6, 210), (225, 58, 4, 150),
+            (294, 30, 5, 185), (348, 48, 6, 200), (74, 88, 6, 175), (144, 102, 4, 160),
+            (256, 94, 5, 195), (322, 112, 4, 155), (38, 126, 4, 140), (195, 132, 6, 185),
+        ]
+        for fx_p, fy_p, fsz, falpha in flakes:
+            fl = snow_raw.resize((fsz * S, fsz * S), Image.Resampling.LANCZOS)
+            r, g, b, a = fl.split()
+            a = a.point(lambda v: int(v * falpha / 255.0))
+            fl = Image.merge("RGBA", (r, g, b, a))
+            canvas.alpha_composite(fl, (fx_p * S, fy_p * S))
 
     # Matte black border bars + crisp 1px Steam white viewport frame
     draw = ImageDraw.Draw(canvas, "RGBA")
@@ -79,44 +87,20 @@ def render_top_screen() -> Image.Image:
     draw.rectangle([vx + vw, 0, W, H], fill=(8, 8, 10, 255))
     draw.rectangle([vx, vy, vx + vw, vy + vh], outline=(236, 236, 232, 255), width=S)
 
-    # Steam charcoal-black dialogue box + 1px white border
+    # Steam charcoal-black dialogue box + 1px white border (full-width narration)
     draw.rectangle([box_x, box_y, box_x + box_w, box_y + box_h], fill=(10, 10, 12, 242))
     draw.rectangle([box_x, box_y, box_x + box_w, box_y + box_h], outline=(236, 236, 232, 255), width=S)
 
-    # Speaker nameplate (Asya / 阿西娅)
-    f_name = load_font(14 * S, True)
-    spk = "Ira"
-    nw = 66 * S
-    nh = 20 * S
-    nx = box_x + 12 * S
-    ny = box_y - nh + 2 * S
-    draw.rectangle([nx, ny, nx + nw, ny + nh], fill=(12, 12, 14, 248))
-    draw.rectangle([nx, ny, nx + nw, ny + nh], outline=(236, 236, 232, 255), width=S)
-    nb = draw.textbbox((0, 0), spk, font=f_name)
-    draw.text((nx + (nw - (nb[2] - nb[0])) // 2, ny + 2 * S), spk, font=f_name, fill=(236, 236, 232, 255))
-
-    # Right-side 64x64 double-lined Asya portrait box
-    port_sz = 64 * S
-    px = box_x + box_w - port_sz - 8 * S
-    py = box_y + (box_h - port_sz) // 2
-    draw.rectangle([px, py, px + port_sz, py + port_sz], fill=(10, 10, 12, 255))
-    draw.rectangle([px, py, px + port_sz, py + port_sz], outline=(236, 236, 232, 255), width=S)
-    draw.rectangle([px + 3 * S, py + 3 * S, px + port_sz - 3 * S, py + port_sz - 3 * S], outline=(236, 236, 232, 255), width=S)
-    side_path = ROOT / "raw_steam_assets" / "images" / "sprites" / "asya" / "side as shock.png"
-    if side_path.exists():
-        pimg = Image.open(side_path).convert("RGBA").resize((port_sz - 8 * S, port_sz - 8 * S), Image.Resampling.LANCZOS)
-        canvas.alpha_composite(pimg, (px + 4 * S, py + 4 * S))
-
-    # Real bilingual dialogue lines (ep1_00582)
+    # Real prologue bilingual lines (script_00001)
     f_en = load_font(14 * S, False)
     f_zh = load_font(14 * S, True)
-    tx = box_x + 14 * S
-    draw.text((tx, box_y + 15 * S), "Read that again and I'll kick your", font=f_en, fill=(240, 238, 232, 255))
-    draw.text((tx, box_y + 32 * S), "teeth in.", font=f_en, fill=(240, 238, 232, 255))
-    draw.text((tx, box_y + 53 * S), "再念一遍试试，我敲掉你的牙。", font=f_zh, fill=(200, 214, 223, 255))
+    tx = box_x + 16 * S
+    draw.text((tx, box_y + 12 * S), "Did you know that our Sun is a very", font=f_en, fill=(240, 238, 232, 255))
+    draw.text((tx, box_y + 29 * S), "unusual star?", font=f_en, fill=(240, 238, 232, 255))
+    draw.text((tx, box_y + 52 * S), "你知道吗？我们的太阳其实是一颗非常不寻常的恒星。", font=f_zh, fill=(200, 214, 223, 255))
 
     # Waiting indicator triangle
-    tri_x = box_x + box_w - 84 * S
+    tri_x = box_x + box_w - 16 * S
     tri_y = box_y + box_h - 11 * S
     draw.polygon([(tri_x, tri_y), (tri_x + 7 * S, tri_y), (tri_x + 3.5 * S, tri_y + 5 * S)], fill=(236, 236, 232, 255))
     return canvas
@@ -134,7 +118,7 @@ def render_bottom_screen() -> Image.Image:
     draw.line([(0, 17 * S), (W, 17 * S)], fill=(58, 57, 54, 255), width=S)
     f12 = load_font(12 * S, True)
     f12_en = load_font(12 * S, False)
-    draw.text((8 * S, 2 * S), "ep1", font=f12_en, fill=(216, 214, 207, 255))
+    draw.text((8 * S, 2 * S), "start", font=f12_en, fill=(216, 214, 207, 255))
     lang_str = "EN / ZH"
     lb = draw.textbbox((0, 0), lang_str, font=f12_en)
     draw.text((W - 8 * S - (lb[2] - lb[0]), 2 * S), lang_str, font=f12_en, fill=(232, 212, 122, 255))
@@ -144,9 +128,13 @@ def render_bottom_screen() -> Image.Image:
     draw.rectangle([fx, fy, fx + fw, fy + fh], fill=(12, 12, 15, 225), outline=(92, 86, 74, 255), width=S)
     draw.rectangle([fx + 3 * S, fy + 3 * S, fx + fw - 3 * S, fy + fh - 3 * S], outline=(58, 57, 54, 180), width=S)
 
-    # Luminance-keyed ep1.png episode seal
-    ep1_path = ROOT / "raw_steam_assets" / "images" / "logo" / "ep1.png"
-    if ep1_path.exists():
+    # Luminance-keyed zatotitle.png / ep1.png archive seal
+    seal_candidates = [
+        ROOT / "raw_steam_assets" / "images" / "logo" / "zatotitle.png",
+        ROOT / "raw_steam_assets" / "images" / "logo" / "ep1.png",
+    ]
+    ep1_path = next((p for p in seal_candidates if p.exists()), None)
+    if ep1_path and ep1_path.exists():
         ep = luminance_key(Image.open(ep1_path))
         bbox = ep.getbbox()
         if bbox:
