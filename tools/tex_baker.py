@@ -62,15 +62,33 @@ def normalize_tag(rel_path: Path) -> str:
     return stem
 
 
-def bake_single(src: Path, dst_png: Path, dst_t3s: Path, max_w: int, max_h: int, quality: str = "high") -> dict:
+def bake_single(src: Path, dst_png: Path, dst_t3s: Path, max_w: int, max_h: int, quality: str = "high", crop_bg_margins: bool = False) -> dict:
     with Image.open(src) as im:
         orig_w, orig_h = im.size
         alpha = has_meaningful_alpha(im)
+
+        # Steam painted backgrounds (bgs/) often include wide transparent framing
+        # borders around the 16:9/2:1 scene; crop them and composite on black so
+        # they bake as opaque wide ETC1 without black sidebars on 3DS.
+        if crop_bg_margins and alpha and im.mode in ("RGBA", "LA", "PA"):
+            im_rgba = im.convert("RGBA")
+            bbox = im_rgba.getbbox()
+            if bbox is not None:
+                bx0, by0, bx1, by1 = bbox
+                cw, ch = bx1 - bx0, by1 - by0
+                if (bx0 > 40 or (orig_w - bx1) > 40) and cw > 0 and ch > 0 and (cw / ch) >= 1.4:
+                    cropped = im_rgba.crop(bbox)
+                    flat = Image.new("RGB", (cw, ch), (0, 0, 0))
+                    flat.paste(cropped, (0, 0), cropped.getchannel("A"))
+                    im = flat
+                    orig_w, orig_h = cw, ch
+                    alpha = False
+
         im = im.convert("RGBA" if alpha else "RGB")
 
         # True 800x240 physical wide-mode baking for 16:9 opaque backgrounds/CGs (ADR-005).
         wide_tex = False
-        if not alpha and orig_w >= 1200 and orig_h >= 600 and (orig_w / orig_h) >= 1.5:
+        if not alpha and orig_w >= 800 and orig_h >= 350 and (orig_w / orig_h) >= 1.5:
             new_w, new_h = 800, 240
             wide_tex = True
         else:
@@ -263,7 +281,8 @@ def main() -> None:
         dst_png = stage_dir / f"{base_name}.png"
         dst_t3s = stage_dir / f"{base_name}.t3s"
 
-        meta = bake_single(src, dst_png, dst_t3s, args.max_w, args.max_h)
+        is_bg = rel.startswith("images/bgs/")
+        meta = bake_single(src, dst_png, dst_t3s, args.max_w, args.max_h, crop_bg_margins=is_bg)
         entry = {
             "id": idx,
             "tag": tag,

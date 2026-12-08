@@ -3,6 +3,7 @@
 #include "renderer.h"
 #include "string_table.h"
 #include "zato_types.h"
+#include <deque>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -38,13 +39,32 @@ struct TextEvent {
 void parseTimedText(const std::string& raw, std::string& clean_out,
                     std::vector<TextEvent>& events_out);
 
+struct RollbackSnapshot {
+    uint32_t pc = 0;           // PC of the SAY instruction
+    uint32_t say_base_pc = 0;
+    Scene    cur;
+    uint32_t bgm_id = kNoTex;
+    std::string current_bgm_name;
+    std::string current_chapter;
+    uint32_t side_tex = kNoTex;
+    uint8_t  snow_mask = 0;
+    bool     nvl_visible = false;
+    std::vector<NvlLine> nvl_lines;
+    bool     window_visible = true;
+    bool     date_visible = false;
+    uint32_t date_str = 0;
+    std::string speaker_en, speaker_zh, text_en, text_zh;
+    bool     text_centered = false;
+    size_t   backlog_count = 0;
+};
+
 class ScriptVM {
 public:
     bool init(const char* romfs_prefix, AudioEngine* audio, Renderer* renderer);
     void shutdown();
 
     void restart();
-    void advance();
+    void advance(bool force_skip = false);
     void update(float dt);
     void finishReveal();
     void jumpToChapter(uint32_t chapter_idx);
@@ -52,6 +72,14 @@ public:
     bool isTransitioning() const { return state_.trans != TransType::None; }
     bool isWaiting() const { return waiting_for_input_; }
     bool hasEnded() const { return ended_; }
+    bool hasDialogueBox() const;
+    bool canRollback() const {
+        return rollback_stack_.size() >= 2 ||
+               (!rollback_stack_.empty() && (!waiting_for_input_ || pause_timer_ > 0.0f || state_.trans != TransType::None));
+    }
+    size_t rollbackDepth() const { return rollback_stack_.size(); }
+    bool rollback();
+    bool jumpToBacklogOffset(int scroll_from_latest);
     uint32_t pendingMovieId() const { return pending_movie_id_; }
     void clearPendingMovie() { pending_movie_id_ = kNoTex; }
 
@@ -64,6 +92,7 @@ public:
 
     bool saveSlot(int slot);
     bool loadSlot(int slot);
+    bool deleteSlot(int slot);
     void refreshSlotStatus();
     SlotInfo slotInfo(int slot) const;
     bool     hasAnySave() const;
@@ -95,6 +124,8 @@ private:
     uint32_t findSayBase(uint32_t say_pc) const;
     void rebuildExtendChain(uint32_t base_pc, uint32_t say_pc);
     void resetRevealState();
+    float baseCps() const;
+    void applyRollbackSnapshot(const RollbackSnapshot& snap);
     void snapshotScene();
     void layerShow(uint32_t tag, uint32_t tex, LayerKind kind, uint8_t pos, uint32_t anim, uint32_t str);
     Layer* findLayer(uint32_t tag);
@@ -120,6 +151,7 @@ private:
     StringTable speakers_zh_;
 
     std::vector<BilingualLine> backlog_;
+    std::deque<RollbackSnapshot> rollback_stack_;
     std::vector<NvlLine>       nvl_lines_;
     RenderState  state_;
     GalleryData  gallery_;
@@ -136,6 +168,7 @@ private:
     float    auto_timer_  = 0.0f;
     bool     pause_hard_  = false;
     bool     hard_pause_skip_armed_ = false;
+    bool     trans_blocking_ = false;
     bool     waiting_for_input_ = false;
     bool     snapshot_taken_ = false;
     bool     ended_ = false;

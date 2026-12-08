@@ -84,7 +84,8 @@ struct Layer {
 
 struct Scene {
     std::vector<Layer> layers;
-    void clear() { layers.clear(); }
+    bool               bg_white = false;
+    void clear() { layers.clear(); bg_white = false; }
 };
 
 struct BilingualLine {

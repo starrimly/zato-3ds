@@ -15,7 +15,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-WIDTH, HEIGHT, FPS = 400, 240, 20
+WIDTH, HEIGHT, FPS = 400, 240, 24
 HEADER_FMT = "<4sHHHHHHII"  # magic, version, w, h, fps, bpp_dummy, reserved, frame_count, duration_ms
 
 
@@ -44,6 +44,7 @@ def extract_jpeg_frames(src: Path, frames_dir: Path) -> list:
     frames_dir.mkdir(parents=True, exist_ok=True)
     vf = (
         f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,"
+        f"unsharp=3:3:0.5:3:3:0.0,"
         f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2:black"
     )
     cmd = [
@@ -52,7 +53,7 @@ def extract_jpeg_frames(src: Path, frames_dir: Path) -> list:
         "-vf", vf,
         "-r", str(FPS),
         "-pix_fmt", "yuvj420p",
-        "-q:v", "6",
+        "-q:v", "5",
         str(frames_dir / "frame_%06d.jpg"),
     ]
     run_checked(cmd)

@@ -122,6 +122,8 @@ struct UiState {
     bool    show_diagnostics = false;
     int     first_lang_cursor = 1; // default highlight: Bilingual
     bool    audio_unavailable = false;
+    uint8_t confirm_kind = 0; // 0=None, 1=Overwrite, 2=Delete
+    int     confirm_slot = -1;
 };
 
 struct RenderState {
@@ -135,6 +137,7 @@ struct RenderState {
 
     // ---- dialogue ----
     std::string speaker_en, speaker_zh, text_en, text_zh;
+    uint32_t    side_tex = kNoTex;
     bool        text_centered = false;
     bool        waiting = false;
 
@@ -176,6 +179,7 @@ struct RenderState {
 
     MenuTab  menu_tab = MenuTab::SAVE;
     int      menu_cursor = 0;
+    int      settings_scroll = 0;
     int      backlog_scroll = 0;
     int      gallery_index = 0;
     uint32_t gallery_tex_id = kNoTex;
@@ -193,6 +197,7 @@ struct RenderState {
     // v2.0 UI & quality preferences (persisted in settings.bin v3).
     uint8_t bottom_style = 0; // 0 = Soviet Archive Sub-screen (default), 1 = Quick Grid
     uint8_t font_size    = 0; // 0 = Standard (14px), 1 = Large (16px)
+    uint8_t text_speed   = 0; // 0 = Standard (45cps), 1 = Slow (25cps), 2 = Fast (90cps), 3 = Instant (0)
     uint8_t depth_level  = 1; // 0 = Soft (0.6x), 1 = Standard (1.0x), 2 = Deep (1.35x)
 
     std::string toast_msg;
@@ -248,11 +253,12 @@ public:
     // Settings list layout constants (bottom screen, 6 rows, clear of the
     // 34..56 top bar; T05 fixed values).
     static constexpr int   kTitleItemCount = 7; // 0 NEW,1 CONT,2 LOAD,3 GALLERY,4 SETTINGS,5 CREDITS,6 EXIT
-    // 10 rows: lang, dock, style, font, depth, screen, BGM, SFX, auto, diagnostics (plus return/B)
-    static constexpr int   kSettingsItemCount = 10;
+    // 12 rows: lang, dock, style, font, speed, depth, screen, BGM, SFX, auto, replay OP, diagnostics
+    static constexpr int   kSettingsItemCount = 12;
+    static constexpr int   kSettingsVisibleRows = 8;
     static constexpr float kSettingsStartY = 42.0f;
-    static constexpr float kSettingsRowH = 17.0f;
-    static constexpr float kSettingsBoxH = 15.0f;
+    static constexpr float kSettingsRowH = 20.0f;
+    static constexpr float kSettingsBoxH = 18.0f;
 
     // Two full black frame round-trips: flushes both buffers of every target
     // so boot / mode switches never show stale double-buffer residue (T06a).
@@ -309,7 +315,9 @@ private:
                     const SlotInfo* slots, const GalleryData* gallery);
     void drawGameTop(const RenderState& st, float eye);
     void updateSpriteFade(const Scene& sc, float dt);
-    void drawScene(const Scene& sc, float alpha, float x_off, float y_off, float eye);
+    void drawScene(const Scene& sc, float alpha, float x_off, float y_off, float eye,
+                   float frame_h = 0.0f, LangMode lang_mode = LangMode::EN_ONLY,
+                   float base_depth = 0.10f, bool is_transition = false);
     void drawSnow(float eye);
     void drawTextBox(const RenderState& st, float eye);
     void drawNvl(const RenderState& st, float eye);
@@ -328,8 +336,9 @@ private:
     void drawDiagnostics(const RenderState& st);
     void drawTitleBottom(const UiState& ui, const RenderState& st, const SlotInfo* slots);
     void drawFirstLangBottom(const UiState& ui, const RenderState& st);
-    void drawGalleryBottom(const UiState& ui, const GalleryData* gallery, int cursor, int scroll,
-                           uint32_t* out_tex, bool* out_locked);
+    void drawGalleryBottom(const UiState& ui, const RenderState& st, const GalleryData* gallery,
+                           int cursor, int scroll, uint32_t* out_tex, bool* out_locked,
+                           bool in_system_menu = false);
     void drawCreditsBottom(const UiState& ui, const RenderState& st);
     void drawSplashBottom(const RenderState& st);
     void drawMovieBottom(const RenderState& st);
@@ -337,6 +346,23 @@ private:
 
     // ---- helpers ----
     TextBlock layoutText(const std::string& text, float max_w, int max_lines, const std::vector<int>& px);
+    struct DialogueLayoutCache {
+        bool valid = false;
+        uint32_t say_seq = 0;
+        uint32_t en_chars = 0;
+        uint32_t zh_chars = 0;
+        LangMode lang_mode = LangMode::EN_ONLY;
+        bool peek_active = false;
+        uint8_t font_size = 0;
+        bool has_portrait = false;
+        bool wide_mode = false;
+        float text_w = 0.0f;
+        TextBlock en;
+        TextBlock zh;
+        float total_h = 0.0f;
+        float box_h = 76.0f;
+    };
+    const DialogueLayoutCache& getDialogueLayout(const RenderState& st);
     void drawFrame(float x, float y, float w, float h, uint32_t color, float thickness, float depth);
     void drawNineSlice(int which, float x, float y, float w, float h,
                        float bl, float br, float bt, float bb, float depth, float alpha = 1.0f);
@@ -405,6 +431,7 @@ private:
     uint16_t prev_sprite_tex_[4] = {0, 0, 0, 0};
     float    sprite_alpha_[4]    = {1.0f, 1.0f, 1.0f, 1.0f};
     uint64_t last_fade_tick_     = 0;
+    DialogueLayoutCache dlg_cache_;
 
     // async preload
     std::thread             worker_;

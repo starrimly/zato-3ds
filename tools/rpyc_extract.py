@@ -123,6 +123,9 @@ def walk_stmts(stmts, file_name: str, out_ops: list, en_lines: list, stats: dict
         elif cls == "renpy.ast.Say":
             who = clean_str(d.get("who"))
             what = clean_str(d.get("what", ""))
+            attrs = [clean_str(x) for x in (d.get("attributes") or ()) if x]
+            temp_attrs = [clean_str(x) for x in (d.get("temporary_attributes") or ()) if x]
+            all_attrs = attrs or temp_attrs
             counter[0] += 1
             line_id = f"{Path(file_name).stem}_{counter[0]:05d}"
             if who:
@@ -134,13 +137,16 @@ def walk_stmts(stmts, file_name: str, out_ops: list, en_lines: list, stats: dict
                 "who": who or "",
                 "en": what,
             })
-            out_ops.append({
+            say_op = {
                 "op": "say",
                 "id": line_id,
                 "who": who or "",
                 "file": file_name,
                 "line": lineno,
-            })
+            }
+            if all_attrs:
+                say_op["attrs"] = all_attrs
+            out_ops.append(say_op)
 
         elif cls in ("renpy.ast.Scene", "renpy.ast.Show", "renpy.ast.Hide"):
             imspec = d.get("imspec")

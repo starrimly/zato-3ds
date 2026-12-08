@@ -575,7 +575,22 @@ def main() -> None:
     newline_count = 0
     missing_snd = set()
     last_speaker_idx = 0
+    last_side_tex = 0xFFFF
+    side_portrait_count = 0
     in_splash = False
+
+    def resolve_side_portrait(who_str: str, attrs: list) -> int:
+        if who_str == "a":
+            if attrs:
+                cand = "side as " + " ".join(a.lower().strip() for a in attrs)
+                if cand in tex_by_tag:
+                    return tex_by_tag[cand]
+                for a in attrs:
+                    cand1 = "side as " + a.lower().strip()
+                    if cand1 in tex_by_tag:
+                        return tex_by_tag[cand1]
+            return 0xFFFF
+        return 0xFFFF
 
     # The Steam release ships a single video, images/intro.webm, baked as
     # movie id 0 by tools/video_baker.py. The splashscreen play is skipped
@@ -620,15 +635,26 @@ def main() -> None:
             elif kind == "say":
                 lid = op["id"]
                 who = op.get("who", "")
+                attrs = op.get("attrs") or []
                 is_extend = who == "extend"
                 if is_extend:
                     spk_idx = last_speaker_idx
                     flags = F_SAY_EXTEND
                     extend_count += 1
+                    if attrs:
+                        side_tex = resolve_side_portrait("a", attrs)
+                        if side_tex != 0xFFFF:
+                            last_side_tex = side_tex
+                    else:
+                        side_tex = last_side_tex
                 else:
                     spk_idx = speaker_idx_map.get(who, 0)
                     last_speaker_idx = spk_idx
                     flags = F_SAY_CENTERED if who == "centered" else 0
+                    side_tex = resolve_side_portrait(who, attrs)
+                    last_side_tex = side_tex
+                if side_tex != 0xFFFF:
+                    side_portrait_count += 1
 
                 en_raw = en_by_id.get(lid, "")
                 zh_raw = zh_by_id.get(lid, "") or ""
@@ -650,7 +676,7 @@ def main() -> None:
                 else:
                     zh_txt = en_txt
                 str_idx = add_string(en_txt, zh_txt)
-                emit(OP_SAY, flags, spk_idx, str_idx, 0)
+                emit(OP_SAY, flags, spk_idx, str_idx, side_tex)
 
             elif kind == "scene":
                 tag = op.get("image", "").lower().strip()

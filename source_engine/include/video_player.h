@@ -37,7 +37,9 @@ public:
     float progress() const { return progress_; }
 
 private:
-    bool decodeFrame(const uint8_t* data, uint32_t size);
+    static void decodeThreadEntry(void* arg);
+    void decodeLoop();
+    bool decodeFrameToBuffer(uint32_t frame, uint16_t* dst_buf);
     size_t decodeWavFrames(int16_t* dst_pcm, size_t max_frames);
     bool refillAudio(int idx);
     bool refillCsndHalf(int half_idx);
@@ -67,10 +69,23 @@ private:
     std::vector<uint8_t> frame_buf_;
     std::vector<uint8_t> row_buf_;
 
-    // ---- GPU (verified PICA200 constants) ----
+    // ---- GPU (verified PICA200 RGB565 + 4-slot ring buffer) ----
+    struct DecodedSlot {
+        uint32_t frame = 0xFFFFFFFFu;
+        bool     ready = false;
+    };
     C3D_Tex  tex_{};
     bool     tex_init_     = false;
-    uint32_t* linear_buf_  = nullptr;
+    uint16_t* linear_buf_[4] = {nullptr, nullptr, nullptr, nullptr};
+    DecodedSlot slots_[4]{};
+    uint32_t requested_frame_ = 0xFFFFFFFFu;
+    uint32_t uploaded_frame_  = 0xFFFFFFFFu;
+    u64      last_ndsp_done_tick_ = 0;
+    Thread   decode_thread_   = nullptr;
+    LightLock lock_{};
+    LightEvent req_event_{};
+    bool     thread_stop_     = false;
+    bool     thread_started_  = false;
     Tex3DS_SubTexture subtex_{};
     C2D_Image img_{};
 

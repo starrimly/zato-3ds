@@ -182,21 +182,32 @@ bool VideoPlayer::open(const char* zvid_path, const char* wav_path, AudioEngine*
         tex_h_ = 256;
     }
 
-    // ---- GPU resources (verified PICA200 constants) ----
-    if (!C3D_TexInit(&tex_, tex_w_, tex_h_, GPU_RGBA8)) {
+    // ---- GPU resources (verified PICA200 RGB565 constants) ----
+    if (!C3D_TexInit(&tex_, tex_w_, tex_h_, GPU_RGB565)) {
         fclose(vid_fp_); vid_fp_ = nullptr; frame_off_.clear(); frame_sz_.clear();
         return false;
     }
     tex_init_ = true;
-    C3D_TexSetFilter(&tex_, GPU_LINEAR, GPU_LINEAR);
+    C3D_TexSetFilter(&tex_, half_idct_ ? GPU_LINEAR : GPU_NEAREST,
+                     half_idct_ ? GPU_LINEAR : GPU_NEAREST);
 
-    const size_t buf_bytes = static_cast<size_t>(tex_w_) * tex_h_ * 4;
-    linear_buf_ = static_cast<uint32_t*>(linearAlloc(buf_bytes));
-    if (!linear_buf_) {
-        close();
-        return false;
+    const size_t buf_bytes = static_cast<size_t>(tex_w_) * tex_h_ * sizeof(uint16_t);
+    for (int i = 0; i < 4; ++i) {
+        linear_buf_[i] = static_cast<uint16_t*>(linearAlloc(buf_bytes));
+        if (!linear_buf_[i]) {
+            close();
+            return false;
+        }
+        memset(linear_buf_[i], 0, buf_bytes);
+        slots_[i].frame = 0xFFFFFFFFu;
+        slots_[i].ready = false;
     }
-    memset(linear_buf_, 0, buf_bytes);
+    requested_frame_ = 0;
+    uploaded_frame_ = 0xFFFFFFFFu;
+    thread_stop_ = false;
+    thread_started_ = false;
+    LightLock_Init(&lock_);
+    LightEvent_Init(&req_event_, RESET_ONESHOT);
 
     subtex_ = { dec_w_, dec_h_, 0.0f, 1.0f,
                 static_cast<float>(dec_w_) / static_cast<float>(tex_w_),
@@ -260,7 +271,24 @@ bool VideoPlayer::open(const char* zvid_path, const char* wav_path, AudioEngine*
         audio->stopMusic(0);
     }
 
+    APT_SetAppCpuTimeLimit(30);
+    s32 main_prio = 0x30;
+    svcGetThreadPriority(&main_prio, CUR_THREAD_HANDLE);
+    s32 dec_prio = std::min<s32>(main_prio + 1, 0x3F);
+    decode_thread_ = threadCreate(decodeThreadEntry, this, 32 * 1024, dec_prio, 2, false);
+    if (!decode_thread_) {
+        decode_thread_ = threadCreate(decodeThreadEntry, this, 32 * 1024, dec_prio, 1, false);
+    }
+    if (!decode_thread_) {
+        decode_thread_ = threadCreate(decodeThreadEntry, this, 32 * 1024, dec_prio, -2, false);
+    }
+    if (decode_thread_) {
+        thread_started_ = true;
+        LightEvent_Signal(&req_event_);
+    }
+
     start_ms_ = osGetTime();
+    last_ndsp_done_tick_ = svcGetSystemTick();
     current_frame_ = 0xFFFFFFFFu;
     playing_ = true;
     progress_ = 0.0f;
@@ -384,6 +412,7 @@ void VideoPlayer::onResume() {
     if (playing_ && suspended_) {
         uint64_t now = osGetTime();
         if (now > suspend_ms_) start_ms_ += (now - suspend_ms_);
+        last_ndsp_done_tick_ = svcGetSystemTick();
         suspended_ = false;
         if (wav_ok_) {
             if (audio_backend_ == AudioBackendKind::Ndsp) {
@@ -412,11 +441,18 @@ void VideoPlayer::update() {
             for (int i = 0; i < 2; ++i) {
                 if (abufs_[i].status == NDSP_WBUF_DONE) {
                     audio_samples_played_ += abufs_[i].nsamples;
+                    last_ndsp_done_tick_ = svcGetSystemTick();
                     if (!audio_eos_) refillAudio(i);
                 }
             }
             if (wav_rate_ > 0) {
-                audio_elapsed_ms = (audio_samples_played_ * 1000u) / wav_rate_;
+                u64 now_tick = svcGetSystemTick();
+                u64 sub_ms = (now_tick >= last_ndsp_done_tick_)
+                    ? (((now_tick - last_ndsp_done_tick_) * 1000ULL) / SYSCLOCK_ARM11)
+                    : 0;
+                u64 max_buf_ms = (VID_BUF_SAMPLES * 1000ULL) / wav_rate_;
+                if (sub_ms > max_buf_ms) sub_ms = max_buf_ms;
+                audio_elapsed_ms = (audio_samples_played_ * 1000u) / wav_rate_ + sub_ms;
                 // Blend/clamp within 250ms of wall clock so startup buffer prefill doesn't lag video.
                 if (elapsed > audio_elapsed_ms + 250) audio_elapsed_ms = elapsed;
             }
@@ -455,23 +491,135 @@ void VideoPlayer::update() {
         return;
     }
 
-    // Master-clock frame number; automatically skips intermediate frames if decoding falls behind.
+    // ---- Master-clock frame request + 4-slot lookahead + zero-stall GPU upload ----
     uint32_t frame = static_cast<uint32_t>((audio_elapsed_ms * fps_) / 1000u);
     if (frame >= frame_count_) frame = frame_count_ - 1;
-    if (frame == current_frame_) return;
-    current_frame_ = frame;
 
-    uint32_t off = frame_off_[frame];
-    uint32_t sz  = frame_sz_[frame];
-    if (sz == 0) return;
-    frame_buf_.resize(sz);
-    if (fseek(vid_fp_, static_cast<long>(off), SEEK_SET) != 0) return;
-    if (fread(frame_buf_.data(), 1, sz, vid_fp_) != sz) return;
-    decodeFrame(frame_buf_.data(), sz);
+    uint32_t r_frame = 0xFFFFFFFFu;
+    int upload_idx = -1;
+    if (thread_started_) {
+        LightLock_Lock(&lock_);
+        if (frame != requested_frame_) {
+            requested_frame_ = frame;
+            LightEvent_Signal(&req_event_);
+        }
+        // Pick the exact requested frame if decoded; otherwise the freshest ready frame <= frame.
+        uint32_t best_f = 0;
+        for (int i = 0; i < 4; ++i) {
+            if (!slots_[i].ready) continue;
+            uint32_t sf = slots_[i].frame;
+            if (sf == frame) {
+                upload_idx = i;
+                r_frame = sf;
+                break;
+            }
+            if (sf <= frame && (upload_idx < 0 || sf > best_f)) {
+                upload_idx = i;
+                best_f = sf;
+                r_frame = sf;
+            }
+        }
+        if (upload_idx >= 0 && r_frame == uploaded_frame_) {
+            upload_idx = -1;
+        }
+        LightLock_Unlock(&lock_);
+    } else if (frame != uploaded_frame_) {
+        if (decodeFrameToBuffer(frame, linear_buf_[0])) {
+            r_frame = frame;
+            upload_idx = 0;
+        }
+    }
+
+    if (upload_idx >= 0 && r_frame != 0xFFFFFFFFu) {
+        GSPGPU_FlushDataCache(linear_buf_[upload_idx], static_cast<size_t>(tex_w_) * tex_h_ * sizeof(uint16_t));
+        C3D_SyncDisplayTransfer(
+            reinterpret_cast<u32*>(linear_buf_[upload_idx]), GX_BUFFER_DIM(tex_w_, tex_h_),
+            reinterpret_cast<u32*>(tex_.data),                GX_BUFFER_DIM(tex_w_, tex_h_),
+            GX_TRANSFER_FLIP_VERT(1) | GX_TRANSFER_OUT_TILED(1) | GX_TRANSFER_RAW_COPY(0) |
+            GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGB565) |
+            GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB565) |
+            GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_NO));
+        uploaded_frame_ = r_frame;
+        current_frame_ = r_frame;
+    }
 }
 
-bool VideoPlayer::decodeFrame(const uint8_t* data, uint32_t size) {
-    if (!linear_buf_) return false;
+void VideoPlayer::decodeThreadEntry(void* arg) {
+    static_cast<VideoPlayer*>(arg)->decodeLoop();
+}
+
+void VideoPlayer::decodeLoop() {
+    for (;;) {
+        uint32_t target = 0xFFFFFFFFu;
+        int dst_idx = -1;
+
+        LightLock_Lock(&lock_);
+        bool stop = thread_stop_;
+        uint32_t req = requested_frame_;
+        if (!stop && req != 0xFFFFFFFFu && req < frame_count_) {
+            // Find first missing frame in lookahead window [req, req + 3].
+            uint32_t limit = std::min<uint32_t>(frame_count_, req + 4);
+            for (uint32_t f = req; f < limit; ++f) {
+                bool have = false;
+                for (int i = 0; i < 4; ++i) {
+                    if (slots_[i].ready && slots_[i].frame == f) { have = true; break; }
+                }
+                if (!have) { target = f; break; }
+            }
+            if (target != 0xFFFFFFFFu) {
+                // Pick an empty slot or evict the oldest frame outside [req, req + 3] (or smallest frame).
+                for (int i = 0; i < 4; ++i) {
+                    if (!slots_[i].ready) { dst_idx = i; break; }
+                }
+                if (dst_idx < 0) {
+                    uint32_t worst_f = 0xFFFFFFFFu;
+                    for (int i = 0; i < 4; ++i) {
+                        if (slots_[i].frame < req && (dst_idx < 0 || slots_[i].frame < worst_f)) {
+                            dst_idx = i;
+                            worst_f = slots_[i].frame;
+                        }
+                    }
+                    if (dst_idx < 0) {
+                        uint32_t max_f = 0;
+                        for (int i = 0; i < 4; ++i) {
+                            if (slots_[i].frame > max_f) {
+                                max_f = slots_[i].frame;
+                                dst_idx = i;
+                            }
+                        }
+                    }
+                }
+                if (dst_idx >= 0) {
+                    slots_[dst_idx].ready = false;
+                    slots_[dst_idx].frame = 0xFFFFFFFFu;
+                }
+            }
+        }
+        LightLock_Unlock(&lock_);
+
+        if (stop) break;
+
+        if (target != 0xFFFFFFFFu && dst_idx >= 0) {
+            if (decodeFrameToBuffer(target, linear_buf_[dst_idx])) {
+                LightLock_Lock(&lock_);
+                slots_[dst_idx].frame = target;
+                slots_[dst_idx].ready = true;
+                LightLock_Unlock(&lock_);
+                continue;
+            }
+        }
+        LightEvent_Wait(&req_event_);
+    }
+}
+
+bool VideoPlayer::decodeFrameToBuffer(uint32_t frame, uint16_t* dst_buf) {
+    if (!dst_buf || !vid_fp_ || frame >= frame_count_) return false;
+    uint32_t off = frame_off_[frame];
+    uint32_t sz  = frame_sz_[frame];
+    if (sz == 0) return false;
+    frame_buf_.resize(sz);
+    if (fseek(vid_fp_, static_cast<long>(off), SEEK_SET) != 0) return false;
+    if (fread(frame_buf_.data(), 1, sz, vid_fp_) != sz) return false;
 
     jpeg_decompress_struct cinfo;
     JpegErrorMgr jerr;
@@ -485,16 +633,18 @@ bool VideoPlayer::decodeFrame(const uint8_t* data, uint32_t size) {
     }
 
     jpeg_create_decompress(&cinfo);
-    jpeg_mem_src(&cinfo, data, static_cast<unsigned long>(size));
+    jpeg_mem_src(&cinfo, frame_buf_.data(), static_cast<unsigned long>(sz));
     if (jpeg_read_header(&cinfo, TRUE) != JPEG_HEADER_OK) {
         jpeg_destroy_decompress(&cinfo);
         return false;
     }
     cinfo.out_color_space = JCS_RGB;
+    cinfo.dct_method = JDCT_IFAST;
+    cinfo.do_fancy_upsampling = FALSE;
+    cinfo.do_block_smoothing = FALSE;
     if (half_idct_) {
         cinfo.scale_num = 1;
         cinfo.scale_denom = 2;
-        cinfo.dct_method = JDCT_IFAST;
     }
     jpeg_start_decompress(&cinfo);
 
@@ -514,27 +664,16 @@ bool VideoPlayer::decodeFrame(const uint8_t* data, uint32_t size) {
         jpeg_read_scanlines(&cinfo, &rp, 1);
         uint32_t y = cinfo.output_scanline - 1;
         const uint8_t* px = row_buf_.data();
-        uint32_t stride = tex_w_;
+        uint16_t* row_out = dst_buf + static_cast<size_t>(y) * tex_w_;
         for (uint32_t x = 0; x < out_w; ++x) {
-            uint8_t r = px[x * 3 + 0];
-            uint8_t g = px[x * 3 + 1];
-            uint8_t b = px[x * 3 + 2];
-            linear_buf_[y * stride + x] =
-                (static_cast<uint32_t>(r) << 24) | (static_cast<uint32_t>(g) << 16) |
-                (static_cast<uint32_t>(b) << 8) | 0xFFu;
+            uint16_t r = px[x * 3 + 0];
+            uint16_t g = px[x * 3 + 1];
+            uint16_t b = px[x * 3 + 2];
+            row_out[x] = static_cast<uint16_t>(((r & 0xF8u) << 8) | ((g & 0xFCu) << 3) | (b >> 3));
         }
     }
     jpeg_finish_decompress(&cinfo);
     jpeg_destroy_decompress(&cinfo);
-
-    GSPGPU_FlushDataCache(linear_buf_, static_cast<size_t>(tex_w_) * tex_h_ * 4);
-    C3D_SyncDisplayTransfer(
-        reinterpret_cast<u32*>(linear_buf_), GX_BUFFER_DIM(tex_w_, tex_h_),
-        reinterpret_cast<u32*>(tex_.data),    GX_BUFFER_DIM(tex_w_, tex_h_),
-        GX_TRANSFER_FLIP_VERT(1) | GX_TRANSFER_OUT_TILED(1) | GX_TRANSFER_RAW_COPY(0) |
-        GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) |
-        GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGBA8) |
-        GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_NO));
     return true;
 }
 
@@ -557,11 +696,25 @@ void VideoPlayer::stopAudio() {
 }
 
 void VideoPlayer::close() {
+    if (thread_started_ && decode_thread_) {
+        LightLock_Lock(&lock_);
+        thread_stop_ = true;
+        LightEvent_Signal(&req_event_);
+        LightLock_Unlock(&lock_);
+        threadJoin(decode_thread_, U64_MAX);
+        threadFree(decode_thread_);
+        decode_thread_ = nullptr;
+        thread_started_ = false;
+    }
     stopAudio();
     if (vid_fp_)  { fclose(vid_fp_);   vid_fp_  = nullptr; }
     if (wav_fp_)  { fclose(wav_fp_);   wav_fp_  = nullptr; }
     if (audio_mem_) { linearFree(audio_mem_); audio_mem_ = nullptr; }
-    if (linear_buf_) { linearFree(linear_buf_); linear_buf_ = nullptr; }
+    for (int i = 0; i < 4; ++i) {
+        if (linear_buf_[i]) { linearFree(linear_buf_[i]); linear_buf_[i] = nullptr; }
+        slots_[i].frame = 0xFFFFFFFFu;
+        slots_[i].ready = false;
+    }
     if (tex_init_)  { C3D_TexDelete(&tex_); tex_init_ = false; }
 
     frame_off_.clear();

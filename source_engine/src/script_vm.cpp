@@ -22,6 +22,7 @@ constexpr uint32_t kSettingsVersionV1 = 1;
 constexpr uint32_t kSettingsVersion = 2;
 constexpr uint32_t kLayerRecordBytes = 20;      // u32*4 + u8*4
 constexpr uint32_t kMaxSaveLayers = 64;
+constexpr size_t   kMaxRollback = 128;
 
 uint32_t crc32Update(uint32_t crc, const uint8_t* data, size_t len) {
     crc = ~crc;
@@ -97,7 +98,8 @@ struct SettingsFile {
     uint8_t  bottom_style; // 0 = archive subscreen, 1 = quick grid
     uint8_t  font_size;    // 0 = 14px, 1 = 16px
     uint8_t  depth_level;  // 0 = 0.6x, 1 = 1.0x, 2 = 1.35x
-    uint8_t  pad[2];
+    uint8_t  text_speed;   // 0 = Standard (45cps), 1 = Slow (25cps), 2 = Fast (90cps), 3 = Instant (0)
+    uint8_t  pad;
     float    music_vol;
     float    sound_vol;
     float    auto_delay;
@@ -131,7 +133,7 @@ void appendSegment(std::string& dst, const std::string& add, bool newline, bool 
 // Advance one language track independently: reveal chars at cps, honour {w}
 // pauses, and support cps=0 (instant until the next inline event).
 void stepTrack(const std::vector<TextEvent>& events, size_t& ev_idx, float& cps,
-               float& wait_sec, float& reveal, size_t total, float dt) {
+               float& wait_sec, float& reveal, size_t total, float dt, float base_cps) {
     if (wait_sec > 0.0f) {
         wait_sec -= dt;
         if (wait_sec > 0.0f) return;
@@ -162,7 +164,7 @@ void stepTrack(const std::vector<TextEvent>& events, size_t& ev_idx, float& cps,
             } else if (e.kind == TextEventKind::Cps) {
                 cps = e.value;
             } else {
-                cps = 45.0f;
+                cps = base_cps;
             }
         }
         if (cps > 0.0f) break;
@@ -368,6 +370,7 @@ bool ScriptVM::loadSettings() {
         state_.bottom_style = static_cast<uint8_t>(std::min<uint32_t>(sf.bottom_style, 1));
         state_.font_size = static_cast<uint8_t>(std::min<uint32_t>(sf.font_size, 1));
         state_.depth_level = static_cast<uint8_t>(std::min<uint32_t>(sf.depth_level, 2));
+        state_.text_speed = static_cast<uint8_t>(std::min<uint32_t>(sf.text_speed, 3));
         state_.music_vol = clampf(sf.music_vol, 0.0f, 1.0f, 0.85f);
         state_.sound_vol = clampf(sf.sound_vol, 0.0f, 1.0f, 1.00f);
         state_.auto_delay = clampf(sf.auto_delay, 0.2f, 5.0f, 2.2f);
@@ -413,6 +416,7 @@ bool ScriptVM::saveSettings() const {
     sf.bottom_style = std::min<uint8_t>(state_.bottom_style, 1);
     sf.font_size = std::min<uint8_t>(state_.font_size, 1);
     sf.depth_level = std::min<uint8_t>(state_.depth_level, 2);
+    sf.text_speed = std::min<uint8_t>(state_.text_speed, 3);
     sf.music_vol = std::clamp(state_.music_vol, 0.0f, 1.0f);
     sf.sound_vol = std::clamp(state_.sound_vol, 0.0f, 1.0f);
     sf.auto_delay = std::clamp(state_.auto_delay, 0.2f, 5.0f);
@@ -592,6 +596,7 @@ void ScriptVM::restart() {
     state_.current_chapter = chapter_names_.empty() ? std::string("start") : chapter_names_[0];
     state_.current_bgm_name.clear();
     backlog_.clear();
+    rollback_stack_.clear();
     pause_timer_ = 0.0f;
     pause_initial_dur_ = 0.0f;
     pause_hard_ = false;
@@ -609,13 +614,23 @@ void ScriptVM::restart() {
     executeUntilWait();
 }
 
+float ScriptVM::baseCps() const {
+    switch (state_.text_speed) {
+        case 1:  return 25.0f;  // Slow
+        case 2:  return 90.0f;  // Fast
+        case 3:  return 0.0f;   // Instant
+        default: return 45.0f;  // Standard
+    }
+}
+
 void ScriptVM::resetRevealState() {
     events_en_.clear();
     events_zh_.clear();
     ev_en_idx_ = 0;
     ev_zh_idx_ = 0;
-    cps_en_ = 45.0f;
-    cps_zh_ = 45.0f;
+    float cps = baseCps();
+    cps_en_ = cps;
+    cps_zh_ = cps;
     wait_en_ = 0.0f;
     wait_zh_ = 0.0f;
 }
@@ -789,6 +804,7 @@ void ScriptVM::handleSay(const ScriptInstruction& ins, uint32_t pc_index, bool s
         say_base_pc_ = pc_index;
         state_.speaker_en = speakers_en_.get(spk);
         state_.speaker_zh = speakers_zh_.get(spk);
+        state_.side_tex = (ins.arg2 < 0xFFFFu) ? ins.arg2 : kNoTex;
         state_.text_en = prefix_en + clean_en;
         state_.text_zh = prefix_zh + clean_zh;
         events_en_ = ev_en;
@@ -796,6 +812,7 @@ void ScriptVM::handleSay(const ScriptInstruction& ins, uint32_t pc_index, bool s
     } else {
         if (state_.speaker_en.empty()) state_.speaker_en = speakers_en_.get(spk);
         if (state_.speaker_zh.empty()) state_.speaker_zh = speakers_zh_.get(spk);
+        if (ins.arg2 < 0xFFFFu) state_.side_tex = ins.arg2;
         state_.text_en += prefix_en + clean_en;
         state_.text_zh += prefix_zh + clean_zh;
         const uint32_t shift_en = static_cast<uint32_t>(prev_en + utf8CharCount(prefix_en));
@@ -847,10 +864,14 @@ void ScriptVM::handleSay(const ScriptInstruction& ins, uint32_t pc_index, bool s
         state_.reveal_done = false;
         ev_en_idx_ = 0;
         ev_zh_idx_ = 0;
-        cps_en_ = 45.0f;
-        cps_zh_ = 45.0f;
+        float cps = baseCps();
+        cps_en_ = cps;
+        cps_zh_ = cps;
         wait_en_ = 0.0f;
         wait_zh_ = 0.0f;
+        if (cps <= 0.0f) {
+            finishReveal();
+        }
     }
 }
 
@@ -918,6 +939,34 @@ void ScriptVM::executeUntilWait() {
                 waiting_for_input_ = true;
                 state_.waiting = true;
                 snapshot_taken_ = false;
+
+                RollbackSnapshot snap;
+                snap.pc = pc_ - 1;
+                snap.say_base_pc = say_base_pc_;
+                snap.cur = state_.cur;
+                snap.bgm_id = audio_ ? audio_->currentMusic() : kNoTex;
+                snap.current_bgm_name = state_.current_bgm_name;
+                snap.current_chapter = state_.current_chapter;
+                snap.side_tex = state_.side_tex;
+                snap.snow_mask = state_.snow_mask;
+                snap.nvl_visible = state_.nvl_visible;
+                snap.nvl_lines = state_.nvl_lines;
+                snap.window_visible = state_.window_visible;
+                snap.date_visible = state_.date_visible;
+                snap.date_str = state_.date_str;
+                snap.speaker_en = state_.speaker_en;
+                snap.speaker_zh = state_.speaker_zh;
+                snap.text_en = state_.text_en;
+                snap.text_zh = state_.text_zh;
+                snap.text_centered = state_.text_centered;
+                snap.backlog_count = backlog_.size();
+                if ((ins.flags & kSayFlagExtend) != 0 && !rollback_stack_.empty()) {
+                    rollback_stack_.back() = std::move(snap);
+                } else {
+                    if (rollback_stack_.size() >= kMaxRollback) rollback_stack_.pop_front();
+                    rollback_stack_.push_back(std::move(snap));
+                }
+
                 scheduleLookahead();
                 return;
             }
@@ -925,6 +974,8 @@ void ScriptVM::executeUntilWait() {
             case OpCode::SCENE: {
                 snapshotScene();
                 state_.cur.clear();
+                state_.cur.bg_white = (ins.flags & 1) != 0;
+                state_.side_tex = kNoTex;
                 if (ins.arg1 != kNoTex) {
                     LayerKind kind = (ins.flags & 4) ? LayerKind::Full : LayerKind::Sprite;
                     bool is_anim = (ins.flags & 2) != 0;
@@ -1000,10 +1051,16 @@ void ScriptVM::executeUntilWait() {
                 if (audio_) audio_->stopSound(ins.arg1);
                 break;
 
-            case OpCode::WITH_TRANS:
-                startTransition(static_cast<TransType>(ins.arg0),
-                                static_cast<float>(ins.arg1) / 1000.0f, (ins.flags & 1) != 0);
+            case OpCode::WITH_TRANS: {
+                const TransType tt = static_cast<TransType>(ins.arg0);
+                startTransition(tt, static_cast<float>(ins.arg1) / 1000.0f, (ins.flags & 1) != 0);
+                const bool next_is_say = (pc_ < code_.size() && code_[pc_].op == OpCode::SAY);
+                if (tt == TransType::Hold || !next_is_say) {
+                    trans_blocking_ = true;
+                    return;
+                }
                 break;
+            }
 
             case OpCode::JUMP:
                 if (ins.arg1 < code_.size()) pc_ = ins.arg1;
@@ -1033,6 +1090,8 @@ void ScriptVM::executeUntilWait() {
                 pause_initial_dur_ = pause_timer_;
                 hard_pause_skip_armed_ = false;
                 state_.hard_pause_skip_hint = false;
+                state_.side_tex = kNoTex;
+                snapshot_taken_ = false;
                 return;
 
             case OpCode::WINDOW:
@@ -1075,35 +1134,28 @@ void ScriptVM::executeUntilWait() {
     state_.waiting = true;
 }
 
-void ScriptVM::advance() {
+void ScriptVM::advance(bool force_skip) {
     if (state_.trans != TransType::None) {
         state_.trans_t = state_.trans_dur;
         state_.trans = TransType::None;
+        if (trans_blocking_) {
+            trans_blocking_ = false;
+            executeUntilWait();
+        }
         return;
     }
     if (pause_timer_ > 0.0f) {
-        if (pause_hard_) {
-            // B-03 handheld etiquette: preserve original pacing by default, but
-            // during long hard pauses (>2s), first press reveals a subtle skip
-            // hint and a second press skips the remaining wait.
-            if (pause_initial_dur_ > 2.0f) {
-                if (!hard_pause_skip_armed_) {
-                    hard_pause_skip_armed_ = true;
-                    state_.hard_pause_skip_hint = true;
-                    return;
-                }
-                pause_timer_ = 0.0f;
-                pause_initial_dur_ = 0.0f;
-                pause_hard_ = false;
-                hard_pause_skip_armed_ = false;
-                state_.hard_pause_skip_hint = false;
-            } else {
-                return;
-            }
-        } else {
-            pause_timer_ = 0.0f;
-            pause_initial_dur_ = 0.0f;
+        if (pause_hard_ && !force_skip) {
+            state_.hard_pause_skip_hint = true;
+            return;
         }
+        pause_timer_ = 0.0f;
+        pause_initial_dur_ = 0.0f;
+        pause_hard_ = false;
+        hard_pause_skip_armed_ = false;
+        state_.hard_pause_skip_hint = false;
+        executeUntilWait();
+        return;
     }
     if (waiting_for_input_ && !state_.reveal_done) {
         finishReveal();
@@ -1141,8 +1193,9 @@ void ScriptVM::update(float dt) {
     if (!state_.reveal_done && waiting_for_input_) {
         const size_t total_en = utf8CharCount(state_.text_en);
         const size_t total_zh = utf8CharCount(state_.text_zh);
-        stepTrack(events_en_, ev_en_idx_, cps_en_, wait_en_, state_.reveal_en_chars, total_en, dt);
-        stepTrack(events_zh_, ev_zh_idx_, cps_zh_, wait_zh_, state_.reveal_zh_chars, total_zh, dt);
+        const float bcps = baseCps();
+        stepTrack(events_en_, ev_en_idx_, cps_en_, wait_en_, state_.reveal_en_chars, total_en, dt, bcps);
+        stepTrack(events_zh_, ev_zh_idx_, cps_zh_, wait_zh_, state_.reveal_zh_chars, total_zh, dt, bcps);
         state_.reveal_chars = state_.text_en.empty() ? state_.reveal_zh_chars
                                                      : state_.reveal_en_chars;
         const bool en_done = state_.reveal_en_chars >= static_cast<float>(total_en);
@@ -1174,6 +1227,10 @@ void ScriptVM::update(float dt) {
         if (state_.trans_t >= state_.trans_dur) {
             state_.trans = TransType::None;
             state_.trans_t = 0.0f;
+            if (trans_blocking_) {
+                trans_blocking_ = false;
+                executeUntilWait();
+            }
         }
     }
     updateAnimations(state_.cur, dt);
@@ -1213,12 +1270,15 @@ void ScriptVM::jumpToChapter(uint32_t chapter_idx) {
     state_.cur.clear();
     state_.prev.clear();
     state_.nvl_lines.clear();
+    rollback_stack_.clear();
     state_.nvl_visible = false;
     state_.nvl_alpha = 0.0f;
     state_.window_visible = true;
     state_.snow_mask = 0;
     state_.date_visible = false;
     state_.trans = TransType::None;
+    state_.side_tex = kNoTex;
+    trans_blocking_ = false;
     waiting_for_input_ = false;
     pause_timer_ = 0.0f;
     pause_initial_dur_ = 0.0f;
@@ -1356,6 +1416,7 @@ bool ScriptVM::loadSlot(int slot) {
     state_.date_visible = (hdr.date_visible != 0) && (hdr.date_str < en_lines_.size());
     state_.date_str = (hdr.date_str < en_lines_.size()) ? hdr.date_str : 0;
     state_.nvl_lines.clear();
+    rollback_stack_.clear();
     state_.text_en.clear();
     state_.text_zh.clear();
     waiting_for_input_ = false;
@@ -1420,6 +1481,107 @@ void ScriptVM::saveProgress() {
     if (rename(tmp_path.c_str(), prog_path.c_str()) != 0) {
         remove(tmp_path.c_str());
     }
+}
+
+bool ScriptVM::hasDialogueBox() const {
+    return waiting_for_input_ && !ended_ && (state_.window_visible || state_.nvl_visible) &&
+           (!state_.text_en.empty() || !state_.text_zh.empty() || state_.nvl_visible);
+}
+
+void ScriptVM::applyRollbackSnapshot(const RollbackSnapshot& snap) {
+    pc_ = (snap.pc + 1 <= code_.size()) ? (snap.pc + 1) : static_cast<uint32_t>(code_.size());
+    say_base_pc_ = snap.say_base_pc;
+    state_.cur = snap.cur;
+    state_.prev = snap.cur;
+    state_.trans = TransType::None;
+    state_.trans_t = 0.0f;
+    state_.trans_dur = 0.0f;
+    trans_blocking_ = false;
+    snapshot_taken_ = false;
+    pause_timer_ = 0.0f;
+    pause_initial_dur_ = 0.0f;
+    pause_hard_ = false;
+    hard_pause_skip_armed_ = false;
+    state_.hard_pause_skip_hint = false;
+    ended_ = false;
+    pending_movie_id_ = kNoTex;
+
+    state_.side_tex = snap.side_tex;
+    state_.snow_mask = snap.snow_mask;
+    state_.nvl_visible = snap.nvl_visible;
+    state_.nvl_alpha = snap.nvl_visible ? 1.0f : 0.0f;
+    state_.nvl_lines = snap.nvl_lines;
+    state_.window_visible = snap.window_visible;
+    state_.window_alpha = snap.window_visible ? 1.0f : 0.0f;
+    state_.date_visible = snap.date_visible;
+    state_.date_str = snap.date_str;
+    state_.current_chapter = snap.current_chapter;
+    state_.speaker_en = snap.speaker_en;
+    state_.speaker_zh = snap.speaker_zh;
+    state_.text_en = snap.text_en;
+    state_.text_zh = snap.text_zh;
+    state_.text_centered = snap.text_centered;
+
+    finishReveal();
+    state_.say_seq++;
+    waiting_for_input_ = true;
+    state_.waiting = true;
+    say_no_wait_ = false;
+    auto_timer_ = 0.0f;
+
+    if (audio_) {
+        uint32_t cur_bgm = audio_->currentMusic();
+        if (cur_bgm != snap.bgm_id) {
+            if (snap.bgm_id == kNoTex) {
+                audio_->stopMusic(200);
+                state_.current_bgm_name.clear();
+            } else if (audio_->playMusic(snap.bgm_id, 200, true)) {
+                state_.current_bgm_name = audio_->trackName(snap.bgm_id);
+            } else {
+                state_.current_bgm_name.clear();
+            }
+        } else {
+            state_.current_bgm_name = snap.current_bgm_name;
+        }
+    }
+
+    if (snap.backlog_count > 0 && backlog_.size() > snap.backlog_count) {
+        backlog_.resize(snap.backlog_count);
+    }
+    scheduleLookahead();
+}
+
+bool ScriptVM::rollback() {
+    if (rollback_stack_.empty()) return false;
+    // During post-dialogue cutscenes, pauses, or transitions, step back to the
+    // immediately preceding dialogue line first without popping it.
+    if (!waiting_for_input_ || pause_timer_ > 0.0f || state_.trans != TransType::None) {
+        applyRollbackSnapshot(rollback_stack_.back());
+        return true;
+    }
+    if (rollback_stack_.size() < 2) return false;
+    rollback_stack_.pop_back();
+    applyRollbackSnapshot(rollback_stack_.back());
+    return true;
+}
+
+bool ScriptVM::jumpToBacklogOffset(int scroll_from_latest) {
+    if (rollback_stack_.size() < 2 || scroll_from_latest <= 0) return false;
+    int target = static_cast<int>(rollback_stack_.size()) - 1 - scroll_from_latest;
+    if (target < 0 || target >= static_cast<int>(rollback_stack_.size()) - 1) return false;
+    rollback_stack_.resize(static_cast<size_t>(target) + 1);
+    applyRollbackSnapshot(rollback_stack_.back());
+    return true;
+}
+
+bool ScriptVM::deleteSlot(int slot) {
+    if (slot < 0 || slot > 12) return false;
+    std::string path = slotPath(save_root_, slot);
+    remove(path.c_str());
+    remove((path + ".bak").c_str());
+    remove((path + ".tmp").c_str());
+    state_.slot_exists[slot] = false;
+    return true;
 }
 
 uint32_t ScriptVM::findAudioBySubstring(const char* sub) const {

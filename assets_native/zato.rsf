@@ -35,7 +35,7 @@ AccessControlInfo:
   CpuSpeed                      : 804MHz
   EnableL2Cache                 : true
   IdealProcessor                : 0
-  AffinityMask                  : 1
+  AffinityMask                  : 5
   Priority                      : 16
   MaxCpu                        : 0x9E
   HandleTableSize               : 0x200

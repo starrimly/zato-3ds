@@ -14,7 +14,7 @@ UI_STRINGS = [
     ("title_gallery", "GALLERY", "画廊"),
     ("title_settings", "SETTINGS", "设置"),
     ("title_credits", "CREDITS", "制作人员"),
-    ("title_hint", "D-Pad: Select    A: Confirm", "十字键：选择    A：确认"),
+    ("title_hint", "D-Pad:Select  A:OK  L:Lang", "十字键:选择  A:确认  L:切换语言"),
     ("title_version", "Z.A.T.O. 3DS NATIVE PORT", "Z.A.T.O. 3DS 原生移植版"),
 
     # --- Bottom dashboard buttons ---
@@ -36,8 +36,8 @@ UI_STRINGS = [
     ("sub_log", "X", "X"),
     ("sub_hide", "B", "B"),
     ("sub_menu", "START", "START"),
-    ("hint_game", "A:Next  R:Peek  SEL:Dock",
-     "A：下一句  R：对照  SEL：字幕位"),
+    ("hint_game", "A:Next  R:Peek  <-/->:Back/Skip",
+     "A:下一句  R:对照  ←/→:回退/快进"),
     ("hint_reader", "Touch:Next   L:Lang   START:Menu", "触摸：下一句  L：语言  START：菜单"),
 
     # --- System menu ---
@@ -71,7 +71,7 @@ UI_STRINGS = [
 
     # --- Backlog / gallery / credits ---
     ("backlog_title", "BACKLOG", "历史回顾"),
-    ("hint_backlog", "D-Pad:Scroll   B:Close", "十字键：滚动   B：关闭"),
+    ("hint_backlog", "D-Pad:Scroll  A:Jump  B:Close", "十字键:滚动  A:跳回  B:关闭"),
     ("gallery_title", "CG ALBUM", "CG 画廊"),
     ("gallery_locked", "[IMAGE LOCKED]", "[图片未解锁]"),
     ("hint_gallery", "D-Pad:Select   A:View   B:Back", "十字键：选择   A：查看   B：返回"),
@@ -131,6 +131,22 @@ UI_STRINGS = [
     ("dock_top_btn", "TOP", "上屏"),
     ("dock_bot_btn", "READER", "下屏阅"),
     ("splash_boot", "VORKUTA-5 // ARCHIVE INITIALIZING...", "沃尔库塔-5 // 档案初始化中..."),
+    ("opt_text_speed", "TEXT SPEED", "文字速度"),
+    ("speed_slow", "SLOW", "慢速"),
+    ("speed_std", "STANDARD", "标准"),
+    ("speed_fast", "FAST", "快速"),
+    ("speed_instant", "INSTANT", "瞬间"),
+    ("opt_replay_op", "REPLAY INTRO OP", "重看开场动画"),
+    ("toast_rollback", "ROLLED BACK", "已回退"),
+    ("toast_deleted", "SAVE DELETED", "存档已删除"),
+    ("toast_already_bi", "ALREADY BILINGUAL", "当前已为双语模式"),
+    ("confirm_overwrite", "Overwrite Slot %02d?  [A] Yes  [B] No", "覆盖档位 %02d？  [A] 确认  [B] 取消"),
+    ("confirm_delete", "Delete Slot %02d?  [A] Yes  [B] No", "删除档位 %02d？  [A] 确认  [B] 取消"),
+    ("peek_en_hint", "[R] Hold / Tap: Peek ZH", "[R] 按住/点击：暂译中文"),
+    ("peek_zh_hint", "[R] Hold / Tap: Compare EN", "[R] 按住/点击：对照英文"),
+    ("peek_bi_hint", "Bilingual Mode  |  <- Back  -> Skip", "中英双语中  |  ← 回退  → 快进"),
+    ("hint_save_ops", "A:Save  Y:Delete  B:Back", "A:存档  Y:删除  B:返回"),
+    ("hint_load_ops", "A:Load  Y:Delete  B:Back", "A:读档  Y:删除  B:返回"),
 ]
 
 UI_INDEX = {k: i for i, (k, _en, _zh) in enumerate(UI_STRINGS)}

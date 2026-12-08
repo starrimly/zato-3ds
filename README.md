@@ -73,7 +73,7 @@ The English lines are produced locally from the Steam data and are not committed
 
 ## Build from Source
 
-This repository contains the engine and tools only. It does **not** include any of the original game's art, audio, video or English script, and it does not ship a prebuilt `.cia`. You need the free Steam release (AppID `4122860`).
+This repository contains the engine and tools only. It does **not** include any of the original game's art, audio, video or English script (prebuilt `.cia` packages are published on the GitHub Releases page). To build from source, you need the free Steam release (AppID `4122860`).
 
 ### Requirements
 
@@ -135,7 +135,7 @@ Build output under `dist/`, the local `release/` directory, `translations/en.jso
 
 - All artwork, music, script and intellectual property in *Z.A.T.O. // I Love the World and Everything In It* belong to the original author, **FERRY // NOPANAMAMAN**.
 - This project is a third-party, unofficial technical port by **starrim**. It is intended for Nintendo 3DS homebrew development study and technical exchange only. Commercial use is strictly prohibited.
-- This repository does not distribute any copyrighted game assets or prebuilt `.cia` files.
+- This repository's source tree does not distribute any copyrighted game assets; prebuilt `.cia` packages are published under GitHub Releases.
 - If a rights holder believes this project is inappropriate or infringing, please open an Issue or contact the author. The project will be changed or taken down promptly.
 
 The [MIT license](LICENSE) covers the original engine and toolchain source in this repository only. It grants no rights to the game's assets; see the exclusion note at the end of the license.

@@ -68,9 +68,10 @@ WIDE_BASE_SIZES = [12, 14, 16]
 CJK_SHARED_PUNCT = {0x2013, 0x2014, 0x2015, 0x2026, 0x2018, 0x2019, 0x201C, 0x201D, 0x00B7}
 PREVIEW_SAMPLE = "没看见，但得了吧！你了解她的，她就是那种——"
 
-def sharpen_alpha(img):
-    """Mild alpha gamma so glyphs stay crisp without thick mushy strokes."""
-    return img.point(lambda a: min(255, int((a / 255.0) ** 0.95 * 255)))
+def sharpen_alpha(img, is_latin: bool = False):
+    """Crisp alpha gamma: strengthen thin Courier Latin strokes while keeping CJK clean."""
+    gamma = 0.65 if is_latin else 0.85
+    return img.point(lambda a: min(255, int((a / 255.0) ** gamma * 255)))
 
 EXTRA_PUNCT = [
     0x2018, 0x2019, 0x201C, 0x201D, 0x2013, 0x2014, 0x2026, 0x2022, 0x00D7, 0x00B7,
@@ -294,7 +295,7 @@ def main() -> None:
                 yoff = int(round(yoff * 0.5))  # vertical metrics in 1*base space
             else:
                 crop = tmp.crop(bbox)
-            crop = sharpen_alpha(crop)
+            crop = sharpen_alpha(crop, is_latin=not use_cjk_font(cp))
             pending_pack.append((cp, si, base, ch, adv, xoff, yoff, cw, chh, crop))
 
     # Pack tallest glyphs first across all sizes to minimize shelf waste and fit <= 4 pages.
