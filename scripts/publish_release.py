@@ -93,17 +93,24 @@ Native C++17 engine rewrite for *Z.A.T.O. // I Love the World and Everything In 
             raise RuntimeError(f"Missing release asset: {path}")
         if name in existing:
             requests.delete(f"{api_base}/releases/assets/{existing[name]}", headers=headers, timeout=20).raise_for_status()
-        print(f"[UPLOAD] Uploading {name} ({path.stat().st_size:,} bytes)...")
-        with open(path, "rb") as f:
-            up = requests.post(
+        print(f"[UPLOAD] Uploading {name} ({path.stat().st_size:,} bytes) via curl...")
+        res = subprocess.run(
+            [
+                "curl.exe", "-fSL", "--http1.1", "--retry", "3", "--retry-delay", "3",
+                "-X", "POST",
+                "-H", f"Authorization: Bearer {token}",
+                "-H", "Accept: application/vnd.github+json",
+                "-H", f"Content-Type: {ctype}",
+                "--data-binary", f"@{path}",
                 f"{upload_url}?name={name}",
-                headers={**headers, "Content-Type": ctype},
-                data=f,
-                timeout=300,
-            )
-            up.raise_for_status()
-            info = up.json()
-            print(f"[UPLOAD OK] {info['name']} -> {info['browser_download_url']} ({info['size']:,} B)")
+            ],
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode != 0:
+            raise RuntimeError(f"curl upload failed ({res.returncode}): {res.stderr}")
+        info = json.loads(res.stdout)
+        print(f"[UPLOAD OK] {info['name']} -> {info['browser_download_url']} ({info['size']:,} B)")
 
     print(f"[DONE] Release URL: {rel['html_url']}")
 
