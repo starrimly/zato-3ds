@@ -826,6 +826,17 @@ void ScriptVM::handleSay(const ScriptInstruction& ins, uint32_t pc_index, bool s
     state_.text_centered = extend ? state_.text_centered : ((ins.flags & kSayFlagCentered) != 0);
     say_no_wait_ = extend ? (say_no_wait_ || no_wait) : no_wait;
 
+    // Match Ren'Py per-character NVL semantics: NVL characters (who == "n" / extend)
+    // automatically show NVL mode, while any ADV / centered character automatically
+    // exits NVL mode so normal dialogue can never get trapped without a textbox.
+    const bool is_nvl = (ins.flags & kSayFlagNvl) != 0;
+    if (is_nvl) {
+        state_.nvl_visible = true;
+    } else if (state_.nvl_visible) {
+        state_.nvl_visible = false;
+        state_.nvl_alpha = 0.0f;
+    }
+
     if (state_.nvl_visible) {
         if (extend && !state_.nvl_lines.empty()) {
             NvlLine& last = state_.nvl_lines.back();

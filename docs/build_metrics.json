@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "version": "2.0.0",
+  "version": "2.2.0",
   "generated_at_utc": "2026-12-08T17:26:37Z",
-  "git_sha": "149c512",
+  "git_sha": "a153c07",
   "codebase": {
     "cpp_files": 18,
     "cpp_lines": 8193,
@@ -31,19 +31,19 @@
     "snd_wav_bytes": 118057116,
     "thumb_t3x_count": 46,
     "thumb_t3x_bytes": 129734,
-    "vid_bytes": 19570225,
-    "font_pages": 4,
+    "vid_bytes": 24417051,
+    "font_pages": 5,
     "font_sizes": 7,
-    "font_glyphs": 14411,
-    "font_atlas_ram_mib": 4.0,
+    "font_glyphs": 16860,
+    "font_atlas_ram_mib": 5.0,
     "font_t3x_bytes": 2769868,
-    "font_bin_bytes": 273857
+    "font_bin_bytes": 320388
   },
   "artifacts": {
-    "cia_bytes": 159163328,
-    "cia_mib": 151.79,
-    "3dsx_bytes": 157993376,
-    "3dsx_mib": 150.67,
+    "cia_bytes": 164705216,
+    "cia_mib": 157.08,
+    "3dsx_bytes": 163489412,
+    "3dsx_mib": 155.92,
     "elf_bytes": 10470308,
     "banner_bytes": 122928,
     "banner_within_256k": true

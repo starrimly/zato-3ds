@@ -860,7 +860,7 @@ void Renderer::drawGameTop(const RenderState& st, float eye) {
 
     // Determine whether Steam-style framed viewport above the dialogue box is active.
     const bool has_dialogue =
-        st.window_alpha > 0.01f && !st.hide_ui && !st.nvl_visible &&
+        st.window_alpha > 0.01f && !st.hide_ui && !st.nvl_visible && !st.text_centered &&
         st.subtitle_dock == SubtitleDock::TOP_SCREEN &&
         (!st.text_en.empty() || !st.text_zh.empty() ||
          !st.speaker_en.empty() || !st.speaker_zh.empty());
@@ -984,6 +984,30 @@ void Renderer::drawTextBox(const RenderState& st, float eye) {
     float box_h = dl.box_h;
     float box_y = floorf(kTopH - box_h - 4.0f);
 
+    // Steam Ren'Py `centered "..."`: render vertically & horizontally centered on screen
+    // with no charcoal dialogue box or white border.
+    if (st.text_centered && !has_portrait && st.speaker_en.empty() && st.speaker_zh.empty()) {
+        const float center_x = kTopW * 0.5f + fg;
+        float y = floorf((kTopH - total) * 0.5f);
+        for (const auto& line : en.lines) {
+            font_.drawCentered(center_x, y, en.size_idx, line, withAlpha(COL_WHITE, alpha), 0.85f, true);
+            y += en.line_h;
+        }
+        if (en.height > 0.0f && zh.height > 0.0f) y += 3.0f;
+        for (const auto& line : zh.lines) {
+            font_.drawCentered(center_x, y, zh.size_idx, line, withAlpha(COL_ZH, alpha), 0.85f, true);
+            y += zh.line_h;
+        }
+        if (st.waiting && st.reveal_done) {
+            float pulse = 0.45f + 0.55f * std::fabs(std::sin(static_cast<float>(osGetTime() % 10000ULL) * 0.005f));
+            float tx = kTopW - 18.0f + fg;
+            float ty = kTopH - 14.0f;
+            uint32_t tri_col = withAlpha(COL_WHITE, alpha * pulse);
+            C2D_DrawTriangle(tx, ty, tri_col, tx + 7.0f, ty, tri_col, tx + 3.5f, ty + 5.0f, tri_col, 0.86f);
+        }
+        return;
+    }
+
     // Steam 1:1 deep charcoal-black dialogue box + crisp 1px white border
     const uint32_t frame_col = withAlpha(C2D_Color32(236, 236, 232, 255), alpha);
     C2D_DrawRectSolid(box_x + fg, box_y, 0.79f, box_w, box_h,
@@ -1054,40 +1078,69 @@ void Renderer::drawNvl(const RenderState& st, float eye) {
     const float fg = -eye * 2.2f;
     if (!drawUiTex(GUI_NVL, -8.0f + fg, 0, 0.70f, kTopW + 16.0f, kTopH, alpha))
         C2D_DrawRectSolid(-8.0f + fg, 0, 0.70f, kTopW + 16.0f, kTopH, withAlpha(C2D_Color32(8, 8, 10, 212), alpha));
-    const float name_w = 84.0f;
-    const float text_x = name_w + 12.0f;
-    const float text_w = kTopW - text_x - 14.0f;
-    const std::vector<int> en_px = (st.font_size == 1) ? std::vector<int>{16, 14, 12} : std::vector<int>{14, 12};
-    const std::vector<int> zh_px = (st.font_size == 1) ? std::vector<int>{16, 14, 12} : std::vector<int>{14, 12};
+
     const bool peek_active = (st.peek_zh_held || st.peek_zh_toggled);
     bool show_en = (st.lang_mode != LangMode::ZH_ONLY) || (st.lang_mode == LangMode::ZH_ONLY && peek_active);
     bool show_zh = (st.lang_mode != LangMode::EN_ONLY) || (st.lang_mode == LangMode::EN_ONLY && peek_active);
+    const std::vector<int> en_px = (st.font_size == 1) ? std::vector<int>{16, 14, 12} : std::vector<int>{14, 12};
+    const std::vector<int> zh_px = (st.font_size == 1) ? std::vector<int>{16, 14, 12} : std::vector<int>{14, 12};
+    const int max_lines_per_entry = (show_en && show_zh) ? 5 : 8;
 
-    float y = kTopH - 12.0f;
+    bool has_spk = false;
+    for (const auto& ln : st.nvl_lines) {
+        const std::string& spk = (st.lang_mode == LangMode::ZH_ONLY) ? ln.speaker_zh : ln.speaker_en;
+        if (!spk.empty()) { has_spk = true; break; }
+    }
+
+    const float name_w = has_spk ? 84.0f : 0.0f;
+    const float text_x = has_spk ? (name_w + 12.0f) : 22.0f;
+    const float text_w = has_spk ? (kTopW - text_x - 14.0f) : (kTopW - 44.0f);
+    const float center_x = kTopW * 0.5f + fg;
+
+    struct NvlItem {
+        std::string spk;
+        TextBlock en;
+        TextBlock zh;
+        float h = 0.0f;
+    };
+    const float max_total_h = kTopH - 28.0f;
+    std::vector<NvlItem> items;
+    float total_h = 0.0f;
     for (int i = static_cast<int>(st.nvl_lines.size()) - 1; i >= 0; --i) {
         const NvlLine& ln = st.nvl_lines[i];
-        TextBlock en, zh;
-        if (show_en) en = layoutText(ln.text_en, text_w, 4, en_px);
-        if (show_zh) zh = layoutText(ln.text_zh, text_w, 4, zh_px);
-        float h = en.height + zh.height + ((en.height > 0.0f && zh.height > 0.0f) ? 2.0f : 0.0f);
-        y -= h;
-        if (y < 8.0f) break;
-        const std::string& spk = (st.lang_mode == LangMode::ZH_ONLY) ? ln.speaker_zh : ln.speaker_en;
-        if (!spk.empty()) {
+        NvlItem it;
+        it.spk = (st.lang_mode == LangMode::ZH_ONLY) ? ln.speaker_zh : ln.speaker_en;
+        if (show_en) it.en = layoutText(ln.text_en, text_w, max_lines_per_entry, en_px);
+        if (show_zh) it.zh = layoutText(ln.text_zh, text_w, max_lines_per_entry, zh_px);
+        it.h = it.en.height + it.zh.height + ((it.en.height > 0.0f && it.zh.height > 0.0f) ? 2.0f : 0.0f);
+        float gap = items.empty() ? 0.0f : 8.0f;
+        if (!items.empty() && total_h + gap + it.h > max_total_h) break;
+        total_h += gap + it.h;
+        items.push_back(std::move(it));
+    }
+    std::reverse(items.begin(), items.end());
+
+    // Vertically & horizontally center NVL monologues on screen (matching Steam Z.A.T.O.
+    // black-screen centered presentation instead of anchoring at the bottom-right corner).
+    float y = floorf(std::max(14.0f, (kTopH - total_h) * 0.5f));
+    for (const auto& it : items) {
+        if (has_spk && !it.spk.empty()) {
             int nsi = font_.sizeIndex(12);
-            font_.drawRight(name_w + fg, y, nsi, spk, withAlpha(COL_AMBER, alpha), 0.75f);
+            font_.drawRight(name_w + fg, y, nsi, it.spk, withAlpha(COL_AMBER, alpha), 0.75f);
         }
         float yy = y;
-        for (const auto& line : en.lines) {
-            font_.draw(text_x + fg, yy, en.size_idx, line, withAlpha(COL_WHITE, alpha), 0.75f, true);
-            yy += en.line_h;
+        for (const auto& line : it.en.lines) {
+            if (!has_spk) font_.drawCentered(center_x, yy, it.en.size_idx, line, withAlpha(COL_WHITE, alpha), 0.75f, true);
+            else font_.draw(text_x + fg, yy, it.en.size_idx, line, withAlpha(COL_WHITE, alpha), 0.75f, true);
+            yy += it.en.line_h;
         }
-        if (en.height > 0.0f && zh.height > 0.0f) yy += 2.0f;
-        for (const auto& line : zh.lines) {
-            font_.draw(text_x + fg, yy, zh.size_idx, line, withAlpha(COL_ZH, alpha), 0.75f, true);
-            yy += zh.line_h;
+        if (it.en.height > 0.0f && it.zh.height > 0.0f) yy += 2.0f;
+        for (const auto& line : it.zh.lines) {
+            if (!has_spk) font_.drawCentered(center_x, yy, it.zh.size_idx, line, withAlpha(COL_ZH, alpha), 0.75f, true);
+            else font_.draw(text_x + fg, yy, it.zh.size_idx, line, withAlpha(COL_ZH, alpha), 0.75f, true);
+            yy += it.zh.line_h;
         }
-        y -= 7.0f;
+        y += it.h + 8.0f;
     }
 }
 

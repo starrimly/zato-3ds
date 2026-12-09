@@ -63,6 +63,7 @@ F_SAY_CENTERED = 0x02   # centered text
 F_SAY_CENTER = F_SAY_CENTERED  # legacy alias
 F_SAY_NO_WAIT = 0x04    # {nw}: advance immediately after the typewriter finishes
 F_SAY_NEWLINE = 0x08    # extend text started with a newline: inject \n when splicing
+F_SAY_NVL = 0x10        # NVL character (who == 'n' or extend after 'n')
 # SCENE / SHOW flags
 F_IMG_WHITE = 1      # SCENE: white background
 F_IMG_TEXT = 1       # SHOW: arg1 is a string index (text layer)
@@ -575,6 +576,7 @@ def main() -> None:
     newline_count = 0
     missing_snd = set()
     last_speaker_idx = 0
+    last_was_nvl = False
     last_side_tex = 0xFFFF
     side_portrait_count = 0
     in_splash = False
@@ -639,7 +641,7 @@ def main() -> None:
                 is_extend = who == "extend"
                 if is_extend:
                     spk_idx = last_speaker_idx
-                    flags = F_SAY_EXTEND
+                    flags = F_SAY_EXTEND | (F_SAY_NVL if last_was_nvl else 0)
                     extend_count += 1
                     if attrs:
                         side_tex = resolve_side_portrait("a", attrs)
@@ -650,7 +652,8 @@ def main() -> None:
                 else:
                     spk_idx = speaker_idx_map.get(who, 0)
                     last_speaker_idx = spk_idx
-                    flags = F_SAY_CENTERED if who == "centered" else 0
+                    last_was_nvl = (who == "n")
+                    flags = (F_SAY_CENTERED if who == "centered" else 0) | (F_SAY_NVL if last_was_nvl else 0)
                     side_tex = resolve_side_portrait(who, attrs)
                     last_side_tex = side_tex
                 if side_tex != 0xFFFF:
@@ -735,7 +738,9 @@ def main() -> None:
 
             elif kind == "hide":
                 tag = op.get("image", "").lower().strip()
-                if tag in SNOW_TAGS:
+                if tag == "nvl":
+                    emit(OP_NVL_HIDE)
+                elif tag in SNOW_TAGS:
                     emit(OP_SNOW_EFFECT, 0, SNOW_TAGS[tag], 0, 0)
                 else:
                     nt = norm_tag(op.get("image", ""))

@@ -101,6 +101,7 @@ constexpr uint8_t kSayFlagExtend   = 0x01;
 constexpr uint8_t kSayFlagCentered = 0x02;
 constexpr uint8_t kSayFlagNoWait   = 0x04;
 constexpr uint8_t kSayFlagNewline  = 0x08;
+constexpr uint8_t kSayFlagNvl      = 0x10;
 
 struct NvlLine {
     std::string speaker_en;
