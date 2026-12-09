@@ -54,6 +54,7 @@ public:
 
 private:
     const Glyph* find(int size_idx, uint32_t cp) const;
+    const Glyph* glyphFor(int size_idx, uint32_t cp) const;
     void drawInternal(float x, float y, int size_idx, const std::string& utf8, uint32_t color, float depth);
 
     std::vector<Glyph>             glyphs_;

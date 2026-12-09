@@ -54,10 +54,13 @@ public:
     uint32_t getUnderrunCount() const { return underrun_count_; }
 
 private:
+    static void bgmStreamThreadEntry(void* arg);
     bool initNdsp();
     bool initCsnd();
     void applyMusicVolume();
     void doStopMusic();
+    void doStopMusicLocked();
+    void pumpBgm();
 
     AudioBackendKind backend_ = AudioBackendKind::None;
     bool     initialized_ = false;

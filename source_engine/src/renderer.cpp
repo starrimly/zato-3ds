@@ -110,7 +110,7 @@ bool Renderer::init(const UiText* ui, const HardwareProfile& hw) {
     else                 gfxSet3D(false);
 
     C3D_Init(C3D_DEFAULT_CMDBUF_SIZE);
-    C2D_Init(C2D_DEFAULT_MAX_OBJECTS);
+    C2D_Init(8192);
     C2D_Prepare();
 
     recreateTargets();

@@ -15,7 +15,7 @@
 <p align="center">
   <img alt="平台：全系 6 机种 3DS/2DS" src="https://img.shields.io/badge/Platform-Old%20%26%20New%203DS%2F2DS-A33A3A?style=flat-square">
   <img alt="引擎：C++17 与 libctru" src="https://img.shields.io/badge/Engine-C%2B%2B17%20%26%20libctru-335C81?style=flat-square">
-  <img alt="版本：v2.1.0" src="https://img.shields.io/badge/Release-v2.1.0-E8D47A?style=flat-square">
+  <img alt="版本：v2.2.0" src="https://img.shields.io/badge/Release-v2.2.0-E8D47A?style=flat-square">
   <a href="LICENSE"><img alt="许可证：MIT，仅限代码" src="https://img.shields.io/badge/License-MIT%20%28Code%20Only%29-2F6B4F?style=flat-square"></a>
 </p>
 
@@ -35,7 +35,7 @@
 | **剧本字节码** | **17,514 条指令**（`214,319 B`） | 10 章节、13 段动画、46 张 CG 画廊、0 缺失资产 |
 | **双语汉化覆盖** | **11,975 / 11,975（100.0%）** | 首次启动语言初选屏 + 游戏中 `L` 键零延迟切换 |
 | **真宽屏与 3D** | **209 张** `800×240` ETC1 全屏底图（共 528 张 `.t3x`） | 宽屏 1:1 物理子像素直出 + 4 层可调裸眼 3D 视差 |
-| **字库常驻内存** | **4 页图集（4.0 MiB A8）** | 14,411 个字形（从 9 MiB 减半释放 5 MiB+ 内存） |
+| **字库常驻内存** | **5 页图集（5.0 MiB A8）** | 16,860 个字形（常规 + 宽屏 12/14/16px 全量 CJK 覆盖） |
 | **零静音双音频** | **NDSP 主通道 + CSND 自动回退** | 84 个 24kHz IMA-ADPCM 音频，缺 `dspfirm.cdc` 照样出声 |
 | **全系机种兼容** | **全系列 6 机种单包通吃** | Old 3DS/XL/2DS（64MB Compact 档）+ New 3DS/XL/2DS XL（804MHz Full 档） |
 | **打包与门禁** | **`151.79 MiB` CIA** / `122,928 B` 3D Banner | Gate 1 二进制门禁 & Gate 2 全 17,514 指令无头压测通过 |

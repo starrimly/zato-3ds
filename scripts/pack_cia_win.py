@@ -341,15 +341,15 @@ def verify_cia_exheader(cia_path: Path) -> None:
             f"[CIA-WIN ROMFS FAIL] tex/*.t3x count={len(tex_files)} (require >=500), zero_sized={len(zero_tex)}"
         )
 
-    # Gate 1 v2.0 additions: font atlas pages <= 4 and 100.00% ZH translation coverage
+    # Gate 1 v2.2 additions: font atlas pages <= 6 (full CJK in wide 12/14/16px) and 100.00% ZH coverage
     font_bin = ROOT / "baked_romfs" / "font" / "font.bin"
     if font_bin.exists():
         fb = font_bin.read_bytes()
         if len(fb) >= 20 and fb[:4] == b"ZFNT":
             f_pages = struct.unpack_from("<I", fb, 8)[0]
-            if f_pages > 4:
-                raise RuntimeError(f"[CIA-WIN FONT FAIL] font.bin page_count={f_pages} (require <=4)")
-            print(f"[CIA-WIN FONT OK] font.bin page_count={f_pages} (<= 4 MiB)")
+            if f_pages > 6:
+                raise RuntimeError(f"[CIA-WIN FONT FAIL] font.bin page_count={f_pages} (require <=6)")
+            print(f"[CIA-WIN FONT OK] font.bin page_count={f_pages} (<= 6 MiB)")
 
     rep_path = ROOT / "baked_romfs" / "_compile_report.json"
     if rep_path.exists():

@@ -1,4 +1,5 @@
 #include "video_player.h"
+#include "util.h"
 #include <algorithm>
 #include <csetjmp>
 #include <cstring>
@@ -9,7 +10,9 @@ namespace zato {
 namespace {
 
 constexpr int VIDEO_CH = 2; // BGM=0 / SFX=3..6 are owned by AudioEngine
-constexpr size_t VID_BUF_SAMPLES = 16384; // stereo sample frames per NDSP buffer / CSND half-ring
+constexpr int VID_NDSP_BUFS = 4;
+constexpr size_t VID_NDSP_FRAMES = 4096; // ~170.7ms @ 24kHz per NDSP buffer (4x = ~682.7ms total)
+constexpr size_t VID_BUF_SAMPLES = 16384; // stereo sample frames per CSND half-ring
 constexpr size_t VID_BUF_BYTES   = VID_BUF_SAMPLES * 4; // 64 KiB
 constexpr size_t VID_CSND_RING_SAMPLES = VID_BUF_SAMPLES * 2; // 32768 mono samples
 constexpr size_t VID_CSND_RING_BYTES   = VID_CSND_RING_SAMPLES * sizeof(int16_t); // 64 KiB per channel
@@ -138,7 +141,6 @@ bool VideoPlayer::open(const char* zvid_path, const char* wav_path, AudioEngine*
     half_idct_ = half_idct;
     tex_w_ = half_idct_ ? 256 : 512;
     tex_h_ = half_idct_ ? 128 : 256;
-    audio_samples_played_ = 0;
 
     // ---- ZVID header + index ----
     vid_fp_ = fopen(zvid_path, "rb");
@@ -192,7 +194,7 @@ bool VideoPlayer::open(const char* zvid_path, const char* wav_path, AudioEngine*
                      half_idct_ ? GPU_LINEAR : GPU_NEAREST);
 
     const size_t buf_bytes = static_cast<size_t>(tex_w_) * tex_h_ * sizeof(uint16_t);
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < kSlots; ++i) {
         linear_buf_[i] = static_cast<uint16_t*>(linearAlloc(buf_bytes));
         if (!linear_buf_[i]) {
             close();
@@ -202,11 +204,18 @@ bool VideoPlayer::open(const char* zvid_path, const char* wav_path, AudioEngine*
         slots_[i].frame = 0xFFFFFFFFu;
         slots_[i].ready = false;
     }
+    pinned_slot_ = -1;
     requested_frame_ = 0;
     uploaded_frame_ = 0xFFFFFFFFu;
     thread_stop_ = false;
     thread_started_ = false;
+    cpu_limit_raised_ = false;
+    decode_core_ = -1;
+    frames_shown_ = 0;
+    frames_late_ = 0;
+    max_dec_ticks_ = 0;
     LightLock_Init(&lock_);
+    LightLock_Init(&audio_lock_);
     LightEvent_Init(&req_event_, RESET_ONESHOT);
 
     subtex_ = { dec_w_, dec_h_, 0.0f, 1.0f,
@@ -220,12 +229,23 @@ bool VideoPlayer::open(const char* zvid_path, const char* wav_path, AudioEngine*
     // ---- companion audio (NDSP ch2 or CSND fallback; silent if backend==None) ----
     audio_ = audio;
     audio_backend_ = audio ? audio->backendKind() : AudioBackendKind::None;
+    memset(abufs_, 0, sizeof(abufs_));
+    memset(abuf_start_, 0, sizeof(abuf_start_));
+    queued_samples_ = 0;
+    last_clock_samples_ = 0;
+    eos_tick_ = 0;
+    eos_seen_ = false;
+
     if (wav_path && audio_backend_ != AudioBackendKind::None) {
         wav_fp_ = fopen(wav_path, "rb");
         if (wav_fp_ && parseWav(wav_fp_, wav_format_, wav_channels_, wav_rate_,
                                 wav_block_align_, wav_data_offset_, wav_data_size_)) {
             fseek(wav_fp_, wav_data_offset_, SEEK_SET);
-            audio_mem_ = static_cast<int16_t*>(linearAlloc(2 * VID_BUF_BYTES));
+            const size_t audio_bytes = (audio_backend_ == AudioBackendKind::Ndsp)
+                ? (static_cast<size_t>(VID_NDSP_BUFS) * VID_NDSP_FRAMES *
+                   std::max<uint16_t>(1, wav_channels_) * sizeof(int16_t))
+                : (2 * VID_BUF_BYTES);
+            audio_mem_ = static_cast<int16_t*>(linearAlloc(audio_bytes));
             if (audio_mem_) {
                 if (audio) audio->stopMusic(0); // stop BGM only after WAV & buffer are ready
                 float vol = audio ? audio->getMusicVolume() : 1.0f;
@@ -238,8 +258,9 @@ bool VideoPlayer::open(const char* zvid_path, const char* wav_path, AudioEngine*
                     float mix[12] = {0};
                     mix[0] = mix[1] = vol;
                     ndspChnSetMix(VIDEO_CH, mix);
-                    refillAudio(0);
-                    refillAudio(1);
+                    for (int i = 0; i < VID_NDSP_BUFS; ++i) {
+                        if (!refillAudio(i)) break;
+                    }
                 } else if (audio_backend_ == AudioBackendKind::Csnd) {
                     csnd_ch_l_ = audio->csndVideoChL();
                     csnd_ch_r_ = audio->csndVideoChR();
@@ -271,16 +292,22 @@ bool VideoPlayer::open(const char* zvid_path, const char* wav_path, AudioEngine*
         audio->stopMusic(0);
     }
 
-    APT_SetAppCpuTimeLimit(30);
     s32 main_prio = 0x30;
     svcGetThreadPriority(&main_prio, CUR_THREAD_HANDLE);
     s32 dec_prio = std::min<s32>(main_prio + 1, 0x3F);
     decode_thread_ = threadCreate(decodeThreadEntry, this, 32 * 1024, dec_prio, 2, false);
-    if (!decode_thread_) {
+    if (decode_thread_) {
+        decode_core_ = 2;
+    } else {
+        APT_SetAppCpuTimeLimit(80);
+        cpu_limit_raised_ = true;
         decode_thread_ = threadCreate(decodeThreadEntry, this, 32 * 1024, dec_prio, 1, false);
-    }
-    if (!decode_thread_) {
-        decode_thread_ = threadCreate(decodeThreadEntry, this, 32 * 1024, dec_prio, -2, false);
+        if (decode_thread_) {
+            decode_core_ = 1;
+        } else {
+            decode_thread_ = threadCreate(decodeThreadEntry, this, 32 * 1024, dec_prio, -2, false);
+            if (decode_thread_) decode_core_ = -2;
+        }
     }
     if (decode_thread_) {
         thread_started_ = true;
@@ -288,9 +315,9 @@ bool VideoPlayer::open(const char* zvid_path, const char* wav_path, AudioEngine*
     }
 
     start_ms_ = osGetTime();
-    last_ndsp_done_tick_ = svcGetSystemTick();
     current_frame_ = 0xFFFFFFFFu;
     playing_ = true;
+    opened_for_log_ = true;
     progress_ = 0.0f;
     return true;
 }
@@ -331,10 +358,12 @@ size_t VideoPlayer::decodeWavFrames(int16_t* dst_pcm, size_t max_frames) {
 
 bool VideoPlayer::refillAudio(int idx) {
     if (!wav_fp_ || !audio_mem_ || audio_eos_) return false;
-    int16_t* dst_pcm = audio_mem_ + idx * VID_BUF_SAMPLES * wav_channels_;
-    size_t total_frames = decodeWavFrames(dst_pcm, VID_BUF_SAMPLES);
+    int16_t* dst_pcm = audio_mem_ + static_cast<size_t>(idx) * VID_NDSP_FRAMES * wav_channels_;
+    size_t total_frames = decodeWavFrames(dst_pcm, VID_NDSP_FRAMES);
 
     if (total_frames == 0) return false;
+    abuf_start_[idx] = queued_samples_;
+    queued_samples_ += total_frames;
     memset(&abufs_[idx], 0, sizeof(ndspWaveBuf));
     abufs_[idx].data_vaddr = dst_pcm;
     abufs_[idx].nsamples = static_cast<u32>(total_frames);
@@ -342,6 +371,19 @@ bool VideoPlayer::refillAudio(int idx) {
     DSP_FlushDataCache(dst_pcm, total_frames * wav_channels_ * sizeof(int16_t));
     ndspChnWaveBufAdd(VIDEO_CH, &abufs_[idx]);
     return true;
+}
+
+void VideoPlayer::pumpAudioNdsp() {
+    if (!wav_ok_ || audio_backend_ != AudioBackendKind::Ndsp) return;
+    LightLock_Lock(&audio_lock_);
+    if (!audio_eos_) {
+        for (int i = 0; i < VID_NDSP_BUFS; ++i) {
+            if (abufs_[i].status == NDSP_WBUF_DONE) {
+                if (!refillAudio(i)) break;
+            }
+        }
+    }
+    LightLock_Unlock(&audio_lock_);
 }
 
 bool VideoPlayer::refillCsndHalf(int half_idx) {
@@ -395,11 +437,12 @@ void VideoPlayer::onSuspend() {
     if (playing_ && !suspended_) {
         suspended_ = true;
         suspend_ms_ = osGetTime();
+        suspend_tick_ = svcGetSystemTick();
         if (wav_ok_) {
             if (audio_backend_ == AudioBackendKind::Ndsp) {
                 ndspChnSetPaused(VIDEO_CH, true);
             } else if (audio_backend_ == AudioBackendKind::Csnd) {
-                csnd_suspend_tick_ = svcGetSystemTick();
+                csnd_suspend_tick_ = suspend_tick_;
                 if (csnd_ch_l_ >= 0) CSND_SetPlayState(static_cast<u32>(csnd_ch_l_), 0);
                 if (wav_channels_ == 2 && csnd_ch_r_ >= 0) CSND_SetPlayState(static_cast<u32>(csnd_ch_r_), 0);
                 csndExecCmds(true);
@@ -412,13 +455,15 @@ void VideoPlayer::onResume() {
     if (playing_ && suspended_) {
         uint64_t now = osGetTime();
         if (now > suspend_ms_) start_ms_ += (now - suspend_ms_);
-        last_ndsp_done_tick_ = svcGetSystemTick();
+        u64 now_tick = svcGetSystemTick();
+        if (eos_seen_ && now_tick > suspend_tick_) {
+            eos_tick_ += (now_tick - suspend_tick_);
+        }
         suspended_ = false;
         if (wav_ok_) {
             if (audio_backend_ == AudioBackendKind::Ndsp) {
                 ndspChnSetPaused(VIDEO_CH, false);
             } else if (audio_backend_ == AudioBackendKind::Csnd) {
-                u64 now_tick = svcGetSystemTick();
                 if (now_tick > csnd_suspend_tick_) csnd_start_tick_ += (now_tick - csnd_suspend_tick_);
                 if (csnd_ch_l_ >= 0) CSND_SetPlayState(static_cast<u32>(csnd_ch_l_), 1);
                 if (wav_channels_ == 2 && csnd_ch_r_ >= 0) CSND_SetPlayState(static_cast<u32>(csnd_ch_r_), 1);
@@ -438,21 +483,40 @@ void VideoPlayer::update() {
     u64 audio_elapsed_ms = elapsed;
     if (wav_ok_) {
         if (audio_backend_ == AudioBackendKind::Ndsp) {
-            for (int i = 0; i < 2; ++i) {
-                if (abufs_[i].status == NDSP_WBUF_DONE) {
-                    audio_samples_played_ += abufs_[i].nsamples;
-                    last_ndsp_done_tick_ = svcGetSystemTick();
-                    if (!audio_eos_) refillAudio(i);
-                }
+            if (!thread_started_) {
+                pumpAudioNdsp();
             }
             if (wav_rate_ > 0) {
-                u64 now_tick = svcGetSystemTick();
-                u64 sub_ms = (now_tick >= last_ndsp_done_tick_)
-                    ? (((now_tick - last_ndsp_done_tick_) * 1000ULL) / SYSCLOCK_ARM11)
-                    : 0;
-                u64 max_buf_ms = (VID_BUF_SAMPLES * 1000ULL) / wav_rate_;
-                if (sub_ms > max_buf_ms) sub_ms = max_buf_ms;
-                audio_elapsed_ms = (audio_samples_played_ * 1000u) / wav_rate_ + sub_ms;
+                LightLock_Lock(&audio_lock_);
+                u16 seq = ndspChnGetWaveBufSeq(VIDEO_CH);
+                u32 pos = ndspChnGetSamplePos(VIDEO_CH);
+                bool matched = false;
+                uint64_t samples = last_clock_samples_;
+                for (int i = 0; i < VID_NDSP_BUFS; ++i) {
+                    if (abufs_[i].status == NDSP_WBUF_PLAYING && abufs_[i].sequence_id == seq) {
+                        u32 clamped_pos = std::min<u32>(pos, abufs_[i].nsamples);
+                        samples = abuf_start_[i] + static_cast<uint64_t>(clamped_pos);
+                        if (samples > last_clock_samples_) last_clock_samples_ = samples;
+                        else samples = last_clock_samples_;
+                        eos_seen_ = false;
+                        matched = true;
+                        break;
+                    }
+                }
+                if (!matched && audio_eos_ && !ndspChnIsPlaying(VIDEO_CH)) {
+                    if (!eos_seen_) {
+                        eos_seen_ = true;
+                        eos_tick_ = svcGetSystemTick();
+                    }
+                    u64 now_tick = svcGetSystemTick();
+                    u64 extra_samples = (now_tick >= eos_tick_)
+                        ? (((now_tick - eos_tick_) * static_cast<u64>(wav_rate_)) / SYSCLOCK_ARM11)
+                        : 0;
+                    samples = last_clock_samples_ + extra_samples;
+                }
+                LightLock_Unlock(&audio_lock_);
+
+                audio_elapsed_ms = (samples * 1000ULL) / wav_rate_;
                 // Blend/clamp within 250ms of wall clock so startup buffer prefill doesn't lag video.
                 if (elapsed > audio_elapsed_ms + 250) audio_elapsed_ms = elapsed;
             }
@@ -491,7 +555,7 @@ void VideoPlayer::update() {
         return;
     }
 
-    // ---- Master-clock frame request + 4-slot lookahead + zero-stall GPU upload ----
+    // ---- Master-clock frame request + 6-slot lookahead + zero-stall GPU upload ----
     uint32_t frame = static_cast<uint32_t>((audio_elapsed_ms * fps_) / 1000u);
     if (frame >= frame_count_) frame = frame_count_ - 1;
 
@@ -505,7 +569,7 @@ void VideoPlayer::update() {
         }
         // Pick the exact requested frame if decoded; otherwise the freshest ready frame <= frame.
         uint32_t best_f = 0;
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < kSlots; ++i) {
             if (!slots_[i].ready) continue;
             uint32_t sf = slots_[i].frame;
             if (sf == frame) {
@@ -522,6 +586,10 @@ void VideoPlayer::update() {
         if (upload_idx >= 0 && r_frame == uploaded_frame_) {
             upload_idx = -1;
         }
+        if (upload_idx >= 0) {
+            // Pin the slot while DMA transfers it to VRAM so decodeLoop cannot evict it.
+            pinned_slot_ = upload_idx;
+        }
         LightLock_Unlock(&lock_);
     } else if (frame != uploaded_frame_) {
         if (decodeFrameToBuffer(frame, linear_buf_[0])) {
@@ -535,12 +603,14 @@ void VideoPlayer::update() {
         C3D_SyncDisplayTransfer(
             reinterpret_cast<u32*>(linear_buf_[upload_idx]), GX_BUFFER_DIM(tex_w_, tex_h_),
             reinterpret_cast<u32*>(tex_.data),                GX_BUFFER_DIM(tex_w_, tex_h_),
-            GX_TRANSFER_FLIP_VERT(1) | GX_TRANSFER_OUT_TILED(1) | GX_TRANSFER_RAW_COPY(0) |
+            GX_TRANSFER_FLIP_VERT(0) | GX_TRANSFER_OUT_TILED(1) | GX_TRANSFER_RAW_COPY(0) |
             GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGB565) |
             GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB565) |
             GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_NO));
         uploaded_frame_ = r_frame;
         current_frame_ = r_frame;
+        frames_shown_++;
+        if (r_frame != frame) frames_late_++;
     }
 }
 
@@ -550,6 +620,8 @@ void VideoPlayer::decodeThreadEntry(void* arg) {
 
 void VideoPlayer::decodeLoop() {
     for (;;) {
+        pumpAudioNdsp();
+
         uint32_t target = 0xFFFFFFFFu;
         int dst_idx = -1;
 
@@ -557,23 +629,25 @@ void VideoPlayer::decodeLoop() {
         bool stop = thread_stop_;
         uint32_t req = requested_frame_;
         if (!stop && req != 0xFFFFFFFFu && req < frame_count_) {
-            // Find first missing frame in lookahead window [req, req + 3].
-            uint32_t limit = std::min<uint32_t>(frame_count_, req + 4);
+            // Find first missing frame in lookahead window [req, req + kSlots).
+            uint32_t limit = std::min<uint32_t>(frame_count_, req + static_cast<uint32_t>(kSlots));
             for (uint32_t f = req; f < limit; ++f) {
                 bool have = false;
-                for (int i = 0; i < 4; ++i) {
+                for (int i = 0; i < kSlots; ++i) {
                     if (slots_[i].ready && slots_[i].frame == f) { have = true; break; }
                 }
                 if (!have) { target = f; break; }
             }
             if (target != 0xFFFFFFFFu) {
-                // Pick an empty slot or evict the oldest frame outside [req, req + 3] (or smallest frame).
-                for (int i = 0; i < 4; ++i) {
+                // Pick an empty slot or evict the oldest frame < req (skipping pinned_slot_).
+                for (int i = 0; i < kSlots; ++i) {
+                    if (i == pinned_slot_) continue;
                     if (!slots_[i].ready) { dst_idx = i; break; }
                 }
                 if (dst_idx < 0) {
                     uint32_t worst_f = 0xFFFFFFFFu;
-                    for (int i = 0; i < 4; ++i) {
+                    for (int i = 0; i < kSlots; ++i) {
+                        if (i == pinned_slot_) continue;
                         if (slots_[i].frame < req && (dst_idx < 0 || slots_[i].frame < worst_f)) {
                             dst_idx = i;
                             worst_f = slots_[i].frame;
@@ -581,7 +655,8 @@ void VideoPlayer::decodeLoop() {
                     }
                     if (dst_idx < 0) {
                         uint32_t max_f = 0;
-                        for (int i = 0; i < 4; ++i) {
+                        for (int i = 0; i < kSlots; ++i) {
+                            if (i == pinned_slot_) continue;
                             if (slots_[i].frame > max_f) {
                                 max_f = slots_[i].frame;
                                 dst_idx = i;
@@ -608,12 +683,15 @@ void VideoPlayer::decodeLoop() {
                 continue;
             }
         }
-        LightEvent_Wait(&req_event_);
+        if (!LightEvent_TryWait(&req_event_)) {
+            svcSleepThread(4000000LL);
+        }
     }
 }
 
 bool VideoPlayer::decodeFrameToBuffer(uint32_t frame, uint16_t* dst_buf) {
     if (!dst_buf || !vid_fp_ || frame >= frame_count_) return false;
+    u64 t0 = svcGetSystemTick();
     uint32_t off = frame_off_[frame];
     uint32_t sz  = frame_sz_[frame];
     if (sz == 0) return false;
@@ -674,6 +752,8 @@ bool VideoPlayer::decodeFrameToBuffer(uint32_t frame, uint16_t* dst_buf) {
     }
     jpeg_finish_decompress(&cinfo);
     jpeg_destroy_decompress(&cinfo);
+    u64 dt = svcGetSystemTick() - t0;
+    if (dt > max_dec_ticks_) max_dec_ticks_ = dt;
     return true;
 }
 
@@ -696,6 +776,13 @@ void VideoPlayer::stopAudio() {
 }
 
 void VideoPlayer::close() {
+    if (opened_for_log_) {
+        double max_dec_ms = (static_cast<double>(max_dec_ticks_) * 1000.0) / static_cast<double>(SYSCLOCK_ARM11);
+        zato::logLine("[video] fps=%u shown=%u late=%u max_dec_ms=%.1f core=%d",
+                      static_cast<unsigned>(fps_), static_cast<unsigned>(frames_shown_),
+                      static_cast<unsigned>(frames_late_), max_dec_ms, decode_core_);
+        opened_for_log_ = false;
+    }
     if (thread_started_ && decode_thread_) {
         LightLock_Lock(&lock_);
         thread_stop_ = true;
@@ -706,15 +793,20 @@ void VideoPlayer::close() {
         decode_thread_ = nullptr;
         thread_started_ = false;
     }
+    if (cpu_limit_raised_) {
+        APT_SetAppCpuTimeLimit(30);
+        cpu_limit_raised_ = false;
+    }
     stopAudio();
     if (vid_fp_)  { fclose(vid_fp_);   vid_fp_  = nullptr; }
     if (wav_fp_)  { fclose(wav_fp_);   wav_fp_  = nullptr; }
     if (audio_mem_) { linearFree(audio_mem_); audio_mem_ = nullptr; }
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < kSlots; ++i) {
         if (linear_buf_[i]) { linearFree(linear_buf_[i]); linear_buf_[i] = nullptr; }
         slots_[i].frame = 0xFFFFFFFFu;
         slots_[i].ready = false;
     }
+    pinned_slot_ = -1;
     if (tex_init_)  { C3D_TexDelete(&tex_); tex_init_ = false; }
 
     frame_off_.clear();
@@ -724,6 +816,7 @@ void VideoPlayer::close() {
     block_scratch_.clear();
     interleave_scratch_.clear();
     memset(abufs_, 0, sizeof(abufs_));
+    memset(abuf_start_, 0, sizeof(abuf_start_));
 
     frame_count_ = 0;
     duration_ms_ = 0;
@@ -731,6 +824,10 @@ void VideoPlayer::close() {
     wav_ok_ = false;
     audio_eos_ = false;
     wav_cursor_ = 0;
+    queued_samples_ = 0;
+    last_clock_samples_ = 0;
+    eos_tick_ = 0;
+    eos_seen_ = false;
     playing_ = false;
     suspended_ = false;
     progress_ = 0.0f;
@@ -739,6 +836,10 @@ void VideoPlayer::close() {
     csnd_ch_l_ = -1;
     csnd_ch_r_ = -1;
     csnd_drain_halves_ = 0;
+    decode_core_ = -1;
+    frames_shown_ = 0;
+    frames_late_ = 0;
+    max_dec_ticks_ = 0;
 }
 
 } // namespace zato

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create/update GitHub Release v2.1.0 and upload latest dist/zato-3ds.cia + release/zato-3ds-promo.png."""
+"""Create/update GitHub Release v2.2.0 and upload latest dist/zato-3ds.cia + release/zato-3ds-promo.png."""
 import json
 import subprocess
 from pathlib import Path
@@ -8,7 +8,7 @@ import requests
 ROOT = Path(__file__).resolve().parent.parent
 OWNER = "starrimly"
 REPO = "zato-3ds"
-TAG = "v2.1.0"
+TAG = "v2.2.0"
 
 
 def get_github_token() -> str:
@@ -39,14 +39,14 @@ def main() -> None:
     m_ast = metrics["assets"]
     m_art = metrics["artifacts"]
 
-    body = f"""# Z.A.T.O. // 3DS v2.1.0
+    body = f"""# Z.A.T.O. // 3DS v2.2.0
 
 Native C++17 engine for *Z.A.T.O. // I Love the World and Everything In It* on **all 6 Nintendo 3DS / 2DS models** (New 3DS Enhanced single CIA).
 
-### What's New in v2.1.0
-- **In-Game Cutscene & Transition Fixes**: Fixed black-screen transitions after `PAUSE` cutscenes (`snapshot_taken_` reset), added proper `Dissolve` fade-out with Z-depth isolation (`prev` vs `cur`), and centered Steam-style poetry overlays inside transitions.
-- **Instant D-Pad / Circle Pad Navigation**: Pressing Left/Right now steps immediately (advances/skips transitions & pauses, or rolls back across cutscenes) and holding smoothly fast-forwards (~15 lines/s) or fast-rewinds (~10 lines/s) with a 128-step rollback stack.
-- **Performance Audit Closure**: Fixed async texture preload byte accounting & LRU eviction (`pumpPreload`), added per-frame dialogue layout caching (`DialogueLayoutCache`), and enabled New 3DS Core 2 thread affinity in `zato.rsf` (`AffinityMask: 5`, keeping `Priority: 16`).
+### What's New in v2.2.0
+- **Intro Video Upright & Smooth 30fps (Fixes #1)**: Fixed upside-down PICA200 display transfer (`GX_TRANSFER_FLIP_VERT(0)`), re-baked `intro.zvid` at native 30fps to eliminate 24fps→60Hz pulldown judder, moved NDSP audio refill (4×4096-frame ring) off the main thread onto the decode worker, switched to hardware sample-pos master clock (`ndspChnGetWaveBufSeq` / `ndspChnGetSamplePos`) fixing post-EOS early cutoff, expanded lookahead to 6 slots with DMA slot pinning, and prioritized New 3DS Core 2.
+- **Top-Screen Long Text CJK Fix**: Baked full CJK charset into the wide-mode 12px tier (5 atlas pages, 16,860 glyphs) and added multi-level runtime glyph fallback (`glyphFor` + wide→1x fallback without replacing missing wide glyphs with `?`).
+- **Zero-Stutter Threaded BGM & 3D Object Budget**: Moved BGM IMA-ADPCM streaming refill onto a dedicated background thread (eliminating periodic `p99 ≈ 33ms` frame drops) and raised `C2D_Init` object limit from 4096 to 8192 for stereoscopic 3D + snow + bilingual NVL scenes.
 
 ### Core Highlights
 - **All 6 Consoles Supported**: Single CIA runs on Old 3DS, Old 3DS XL, Old 2DS (`Compact` 64MB tier + `libjpeg` 1/2 IDCT video) and New 3DS, New 3DS XL, New 2DS XL (`804 MHz` + L2 + `Full` cache).
@@ -54,7 +54,7 @@ Native C++17 engine for *Z.A.T.O. // I Love the World and Everything In It* on *
 - **True 800×240 Wide & 4-Layer Adjustable 3D**: {m_ast['wide_800x240_tex_count']} full-screen backgrounds/CGs baked at physical `800×240` ETC1; 4 adjustable 3D parallax layers across gameplay, title screen, and CG gallery.
 - **Soviet Analog Film UI**: 23 Steam-original GUI assets with 9-slice rendering, luminance-keyed seals, CRT cassette save slots, first-run language selector, Archive Sub-screen (default), Quick Grid, Pure Reader, and hidden Engine Diagnostics.
 - **100% Bilingual Localization**: {m_scr['translated_zh_lines']:,} / {m_scr['dialogue_lines']:,} lines ({m_scr['translation_coverage_pct']}%) with instant `[L]` switching.
-- **Memory & Reliability**: Font atlas slimmed to **{m_ast['font_pages']} pages (≤ 4.0 MiB RAM)**; Save v3 with CRC32 & strict enum clamping; Gate 1 binary audit & Gate 2 17,514-op headless VM dry-run passed.
+- **Memory & Reliability**: Font atlas covers full CJK across all wide tiers (**{m_ast['font_pages']} pages, ≤ 6.0 MiB RAM**); Save v3 with CRC32 & strict enum clamping; Gate 1 binary audit & Gate 2 17,514-op headless VM dry-run passed.
 
 ### Build Metrics (`{metrics['git_sha']}`)
 - **CIA**: `zato-3ds.cia` ({m_art['cia_mib']} MiB / {m_art['cia_bytes']:,} B)

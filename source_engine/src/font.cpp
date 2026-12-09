@@ -201,13 +201,29 @@ const Glyph* FontAtlas::find(int size_idx, uint32_t cp) const {
     return &glyphs_[it->second];
 }
 
+const Glyph* FontAtlas::glyphFor(int size_idx, uint32_t cp) const {
+    if (const Glyph* g = find(size_idx, cp)) return g;
+    int req = pxOf(size_idx);
+    const Glyph* best = nullptr;
+    int best_d = 1 << 30;
+    for (size_t i = 0; i < sizes_.size(); ++i) {
+        if (static_cast<int>(i) == size_idx) continue;
+        if (sizes_[i].pad & 1) continue;
+        const Glyph* cand = find(static_cast<int>(i), cp);
+        if (!cand) continue;
+        int d = sizes_[i].px > req ? sizes_[i].px - req : req - sizes_[i].px;
+        if (d < best_d) { best_d = d; best = cand; }
+    }
+    if (best) return best;
+    return find(size_idx, '?');
+}
+
 float FontAtlas::measure(const std::string& utf8, int size_idx) const {
     std::vector<uint32_t> cps;
     utf8Decode(utf8, cps);
     float w = 0.0f;
     for (uint32_t cp : cps) {
-        const Glyph* g = find(size_idx, cp);
-        if (!g) g = find(size_idx, '?');
+        const Glyph* g = glyphFor(size_idx, cp);
         if (g) w += static_cast<float>(g->adv64) / 64.0f;
     }
     return w;
@@ -236,8 +252,7 @@ void FontAtlas::wrap(const std::string& utf8, int size_idx, float max_w, std::ve
             line_w = 0.0f;
         };
         auto cpWidth = [&](uint32_t cp) {
-            const Glyph* g = find(size_idx, cp);
-            if (!g) g = find(size_idx, '?');
+            const Glyph* g = glyphFor(size_idx, cp);
             return g ? static_cast<float>(g->adv64) / 64.0f : 0.0f;
         };
         // Remove the final code point of `line` and report it (0 if empty).
@@ -358,11 +373,16 @@ void FontAtlas::drawInternal(float x, float y, int size_idx, const std::string& 
     utf8Decode(utf8, cps);
     float pen = x;  // logical pen in the 400-space (unchanged for measure/wrap)
     for (uint32_t cp : cps) {
-        const Glyph* g = find(size_idx, cp);  // logical metrics drive the advance
-        if (!g) g = find(size_idx, '?');
+        const Glyph* g = glyphFor(size_idx, cp);  // logical metrics drive the advance
         if (!g) continue;
-        const Glyph* gd = (draw_idx == size_idx) ? g : find(draw_idx, cp);
-        if (!gd) gd = find(draw_idx, '?');
+        const Glyph* gd = g;
+        bool use_wide = false;
+        if (wide2x) {
+            if (const Glyph* wg = find(draw_idx, cp)) {
+                gd = wg;
+                use_wide = true;
+            }
+        }
         if (gd && gd->w > 0 && gd->h > 0) {
             C2D_Image img;
             img.tex = page_tex_[gd->page];
@@ -371,18 +391,23 @@ void FontAtlas::drawInternal(float x, float y, int size_idx, const std::string& 
             // every blit lands on a whole physical pixel.
             float pen_i = floorf(pen + 0.5f);
             float dx, dy;
-            if (wide2x) {
+            float sx_g, sy_g;
+            if (use_wide) {
                 // xoff is baked in physical 2x pixels; convert it to logical
                 // half-units, then snap the final logical X to the logical 0.5
                 // grid so the glyph always starts on a whole physical pixel.
                 dx = floorf((pen_i + static_cast<float>(gd->xoff) * 0.5f) * 2.0f + 0.5f) * 0.5f;
                 dy = y + static_cast<float>(gd->yoff);
+                sx_g = scale_x;
+                sy_g = scale_y;
             } else {
                 // 1x tier (normal mode or wide fallback): pure logical placement.
                 dx = pen_i + static_cast<float>(gd->xoff);
                 dy = y + static_cast<float>(gd->yoff);
+                sx_g = 1.0f;
+                sy_g = 1.0f;
             }
-            C2D_DrawImageAt(img, dx, floorf(dy + 0.5f), depth, &tint, scale_x, scale_y);
+            C2D_DrawImageAt(img, dx, floorf(dy + 0.5f), depth, &tint, sx_g, sy_g);
         }
         pen += static_cast<float>(g->adv64) / 64.0f;
     }

@@ -55,7 +55,7 @@ def fetch_log(ftp: ftplib.FTP, remote_path: str, local_path: Path) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser(description="Deploy Z.A.T.O. 3DS build via ftpd.")
-    p.add_argument("--host", default="10.125.19.40")
+    p.add_argument("--host", default="10.239.242.40")
     p.add_argument("--port", type=int, default=5000)
     p.add_argument("--put", nargs=2, metavar=("LOCAL", "REMOTE"), action="append", default=[])
     p.add_argument("--get-log", nargs=2, metavar=("REMOTE", "LOCAL"), action="append", default=[])

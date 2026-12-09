@@ -46,8 +46,8 @@
 - **PowerShell 语法**：多条命令用 `;` 分隔，不要用 `&&`（容器内 `bash -lc "..."` 内部除外）。
 - **Antigravity 终端**：本机 Scoop `pwsh` 需设 `BypassSandbox: true`。
 - **DSH Worker 沙箱 ACL 阻断**：若 DSH worker 在 `workspace-write` 内执行终端命令触发 `SetNamedSecurityInfoW`（Win32 错误 5），属已知沙箱授权问题，无需在 worker 内反复重试命令，直接完成代码修改并交由工头侧 `--verify-cmd`（务必使用上述 Docker 完整路径）执行验收。
-- **实机推机与日志拉取（New 3DS ftpd 默认 `10.125.19.40:5000`）**：
+- **实机推机与日志拉取（New 3DS ftpd 默认 `10.239.242.40:5000`）**：
   ```powershell
-  python scripts/ftp_deploy.py --host 10.125.19.40 --port 5000 --put dist/zato-3ds.cia /cias/zato-3ds.cia
-  python scripts/ftp_deploy.py --host 10.125.19.40 --port 5000 --get-log /3ds/zato-3ds/audit_log.txt dist/audit_log.txt
+  python scripts/ftp_deploy.py --host 10.239.242.40 --port 5000 --put dist/zato-3ds.cia /cias/zato-3ds.cia
+  python scripts/ftp_deploy.py --host 10.239.242.40 --port 5000 --get-log /3ds/zato-3ds/audit_log.txt dist/audit_log.txt
   ```

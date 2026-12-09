@@ -11,12 +11,13 @@ namespace zato {
 
 /**
  * Hardware-accelerated ZVID intro video player.
- * - Decodes one Baseline JPEG frame (400x240) only when the 20fps frame number
- *   changes, driven by osGetTime() elapsed milliseconds.
- * - Uploads RGBA8 pixels into a 512x256 C3D_Tex via a linear buffer +
+ * - Decodes Baseline JPEG frames (400x240 @ 30fps) on a background decode
+ *   thread with a 6-slot lookahead ring buffer.
+ * - Uploads RGB565 pixels into a 512x256 C3D_Tex via a linear buffer +
  *   GSPGPU_FlushDataCache + C3D_SyncDisplayTransfer (PICA200 hardware path).
- * - Streams the companion 24kHz stereo IMA-ADPCM WAV via NDSP channel 2 or
- *   CSND ring-buffer channels (matching AudioEngine's active backend).
+ * - Streams the companion 24kHz stereo IMA-ADPCM WAV via NDSP channel 2
+ *   (4x4096-frame ring pumped on the background thread, hardware sample-pos
+ *   master clock) or CSND ring-buffer channels (matching AudioEngine's backend).
  * - libjpeg is wrapped with a setjmp-based error manager so a single corrupt
  *   frame can never crash the app.
  */
@@ -37,11 +38,15 @@ public:
     float progress() const { return progress_; }
 
 private:
+    static constexpr int kSlots = 6;
+    static constexpr int kNdspBufs = 4;
+
     static void decodeThreadEntry(void* arg);
     void decodeLoop();
     bool decodeFrameToBuffer(uint32_t frame, uint16_t* dst_buf);
     size_t decodeWavFrames(int16_t* dst_pcm, size_t max_frames);
     bool refillAudio(int idx);
+    void pumpAudioNdsp();
     bool refillCsndHalf(int half_idx);
     void stopAudio();
 
@@ -51,7 +56,7 @@ private:
     std::vector<uint32_t> frame_sz_;
     uint32_t frame_count_  = 0;
     uint32_t duration_ms_  = 0;
-    uint16_t fps_          = 20;
+    uint16_t fps_          = 30;
     uint16_t width_        = 400;
     uint16_t height_       = 240;
     uint16_t tex_w_        = 512;
@@ -64,34 +69,43 @@ private:
     float    progress_     = 0.0f;
     u64      start_ms_    = 0;
     uint64_t suspend_ms_  = 0;
+    u64      suspend_tick_ = 0;
     bool     suspended_   = false;
-    uint64_t audio_samples_played_ = 0;
     std::vector<uint8_t> frame_buf_;
     std::vector<uint8_t> row_buf_;
 
-    // ---- GPU (verified PICA200 RGB565 + 4-slot ring buffer) ----
+    // ---- GPU (verified PICA200 RGB565 + 6-slot ring buffer) ----
     struct DecodedSlot {
         uint32_t frame = 0xFFFFFFFFu;
         bool     ready = false;
     };
     C3D_Tex  tex_{};
     bool     tex_init_     = false;
-    uint16_t* linear_buf_[4] = {nullptr, nullptr, nullptr, nullptr};
-    DecodedSlot slots_[4]{};
+    uint16_t* linear_buf_[kSlots] = {};
+    DecodedSlot slots_[kSlots]{};
+    int      pinned_slot_     = -1;
     uint32_t requested_frame_ = 0xFFFFFFFFu;
     uint32_t uploaded_frame_  = 0xFFFFFFFFu;
-    u64      last_ndsp_done_tick_ = 0;
     Thread   decode_thread_   = nullptr;
     LightLock lock_{};
     LightEvent req_event_{};
     bool     thread_stop_     = false;
     bool     thread_started_  = false;
+    bool     cpu_limit_raised_ = false;
+    int      decode_core_     = -1;
     Tex3DS_SubTexture subtex_{};
     C2D_Image img_{};
+
+    // ---- Telemetry ----
+    bool     opened_for_log_ = false;
+    uint32_t frames_shown_   = 0;
+    uint32_t frames_late_    = 0;
+    uint64_t max_dec_ticks_  = 0;
 
     // ---- Audio (NDSP ch2 or CSND fallback) ----
     AudioEngine* audio_ = nullptr;
     AudioBackendKind audio_backend_ = AudioBackendKind::None;
+    LightLock audio_lock_{};
     FILE*    wav_fp_ = nullptr;
     uint16_t wav_format_     = 1;
     uint16_t wav_channels_    = 2;
@@ -102,7 +116,12 @@ private:
     uint32_t wav_cursor_      = 0;
     bool     wav_ok_    = false;
     bool     audio_eos_ = false;
-    ndspWaveBuf abufs_[2]{};
+    ndspWaveBuf abufs_[kNdspBufs]{};
+    uint64_t abuf_start_[kNdspBufs]{};
+    uint64_t queued_samples_     = 0;
+    uint64_t last_clock_samples_ = 0;
+    u64      eos_tick_           = 0;
+    bool     eos_seen_           = false;
     int16_t* audio_mem_ = nullptr;
     std::vector<uint8_t> block_scratch_;
     std::vector<int16_t> interleave_scratch_;

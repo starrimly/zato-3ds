@@ -134,6 +134,16 @@ SfxSlot     g_sfx[kSfxPoolSize];
 uint32_t    g_sfx_seq = 0;
 u64 g_last_tick = 0;
 const std::string g_empty_string;
+LightLock     g_stream_lock{};
+Thread        g_stream_thread = nullptr;
+volatile bool g_stream_stop = false;
+volatile bool g_bgm_stop_request = false;
+
+struct StreamLockGuard {
+    LightLock* lk;
+    explicit StreamLockGuard(LightLock* l) : lk(l) { LightLock_Lock(lk); }
+    ~StreamLockGuard() { LightLock_Unlock(lk); }
+};
 
 void resetSfxSlot(SfxSlot& slot) {
     slot.playing = false;
@@ -473,8 +483,20 @@ bool AudioEngine::initCsnd() {
     return true;
 }
 
+void AudioEngine::bgmStreamThreadEntry(void* arg) {
+    auto* eng = static_cast<AudioEngine*>(arg);
+    while (!g_stream_stop) {
+        eng->pumpBgm();
+        svcSleepThread(4000000LL);
+    }
+}
+
 bool AudioEngine::init() {
     if (initialized_) return true;
+
+    LightLock_Init(&g_stream_lock);
+    g_stream_stop = false;
+    g_bgm_stop_request = false;
 
     for (SfxSlot& slot : g_sfx) {
         slot.ch = -1;
@@ -503,6 +525,18 @@ bool AudioEngine::init() {
     initialized_  = true;
     applyMusicVolume();
     setSoundVolume(sound_vol_);
+
+    bool is_n3ds = false;
+    APT_CheckNew3DS(&is_n3ds);
+    s32 main_prio = 0x30;
+    svcGetThreadPriority(&main_prio, CUR_THREAD_HANDLE);
+    s32 stream_prio = std::max<s32>(0x18, main_prio - 1);
+    g_stream_thread = threadCreate(bgmStreamThreadEntry, this, 32 * 1024,
+                                   stream_prio, is_n3ds ? 2 : 0, false);
+    if (!g_stream_thread) {
+        g_stream_thread = threadCreate(bgmStreamThreadEntry, this, 32 * 1024,
+                                       stream_prio, -2, false);
+    }
     return true;
 }
 
@@ -534,7 +568,7 @@ void AudioEngine::applyMusicVolume() {
     }
 }
 
-void AudioEngine::doStopMusic() {
+void AudioEngine::doStopMusicLocked() {
     if (backend_ == AudioBackendKind::Ndsp) {
         ndspChnWaveBufClear(BGM_CH);
     } else if (backend_ == AudioBackendKind::Csnd) {
@@ -550,6 +584,7 @@ void AudioEngine::doStopMusic() {
     g_bgm.eof = false;
     g_bgm.cursor = 0;
     g_bgm.csnd_drain_halves = 0;
+    g_bgm_stop_request = false;
     current_bgm_  = 0xFFFFFFFF;
     stop_pending_ = false;
     fade_target_  = 1.0f;
@@ -557,8 +592,22 @@ void AudioEngine::doStopMusic() {
     applyMusicVolume();
 }
 
+void AudioEngine::doStopMusic() {
+    StreamLockGuard guard(&g_stream_lock);
+    doStopMusicLocked();
+}
+
 void AudioEngine::shutdown() {
     if (!initialized_) return;
+
+    // 0) Stop the background BGM streaming thread before touching DSP/CSND.
+    if (g_stream_thread) {
+        g_stream_stop = true;
+        threadJoin(g_stream_thread, U64_MAX);
+        threadFree(g_stream_thread);
+        g_stream_thread = nullptr;
+    }
+    g_bgm_stop_request = false;
 
     // 1) Stop BGM and all SFX channels while backend is still alive.
     if (backend_ == AudioBackendKind::Ndsp) {
@@ -619,10 +668,11 @@ void AudioEngine::shutdown() {
 
 bool AudioEngine::playMusic(uint32_t audio_id, uint32_t fade_ms, bool loop) {
     if (!initialized_ || audio_id >= manifest_.size()) return false;
+    StreamLockGuard guard(&g_stream_lock);
     if (audio_id == current_bgm_ && g_bgm.playing) return true;
 
     // Hard-switch any previous track (fades do not cross between files).
-    doStopMusic();
+    doStopMusicLocked();
     memset(g_bgm.bufs, 0, sizeof(g_bgm.bufs));
 
     FILE* f = fopen(manifest_[audio_id].c_str(), "rb");
@@ -640,6 +690,7 @@ bool AudioEngine::playMusic(uint32_t audio_id, uint32_t fade_ms, bool loop) {
     g_bgm.loop = loop;
     g_bgm.playing = true;
     g_bgm.eof = false;
+    g_bgm_stop_request = false;
     current_bgm_ = audio_id;
 
     if (fade_ms > 0) {
@@ -661,7 +712,7 @@ bool AudioEngine::playMusic(uint32_t audio_id, uint32_t fade_ms, bool loop) {
         bool got0 = fillNdspBuffer(g_bgm, 0);
         bool got1 = got0 && fillNdspBuffer(g_bgm, 1);
         if (!got0) {
-            doStopMusic();
+            doStopMusicLocked();
             return false;
         }
         if (!got1) g_bgm.eof = true;
@@ -672,7 +723,7 @@ bool AudioEngine::playMusic(uint32_t audio_id, uint32_t fade_ms, bool loop) {
         bool stereo_ch = (g_bgm.wav.channels == 2 && csnd_bgm_ch_r_ >= 0);
         bool got0 = fillCsndHalf(g_bgm, 0, stereo_ch);
         if (!got0) {
-            doStopMusic();
+            doStopMusicLocked();
             return false;
         }
         fillCsndHalf(g_bgm, 1, stereo_ch);
@@ -696,14 +747,16 @@ bool AudioEngine::playMusic(uint32_t audio_id, uint32_t fade_ms, bool loop) {
         return true;
     }
 
-    doStopMusic();
+    doStopMusicLocked();
     return false;
 }
 
 void AudioEngine::stopMusic(uint32_t fade_ms) {
-    if (!initialized_ || !g_bgm.playing) return;
+    if (!initialized_) return;
+    StreamLockGuard guard(&g_stream_lock);
+    if (!g_bgm.playing) return;
     if (fade_ms == 0) {
-        doStopMusic();
+        doStopMusicLocked();
         return;
     }
     fade_target_  = 0.0f;
@@ -827,6 +880,51 @@ void AudioEngine::setSoundVolume(float vol) {
     }
 }
 
+void AudioEngine::pumpBgm() {
+    StreamLockGuard guard(&g_stream_lock);
+    if (!initialized_ || suspended_ || !g_bgm.playing || g_bgm_stop_request) return;
+
+    if (backend_ == AudioBackendKind::Ndsp) {
+        int active = 0;
+        for (int i = 0; i < 2; ++i) {
+            if (!g_bgm.eof && g_bgm.bufs[i].status == NDSP_WBUF_DONE) {
+                fillNdspBuffer(g_bgm, i);
+            }
+            if (g_bgm.bufs[i].status == NDSP_WBUF_PLAYING || g_bgm.bufs[i].status == NDSP_WBUF_QUEUED) {
+                active++;
+            }
+        }
+        if (active == 0) {
+            if (g_bgm.eof) {
+                g_bgm_stop_request = true;
+                return;
+            }
+            fillNdspBuffer(g_bgm, 0);
+            fillNdspBuffer(g_bgm, 1);
+            if (!g_bgm.eof) underrun_count_++;
+        }
+    } else if (backend_ == AudioBackendKind::Csnd) {
+        u64 now_tick = svcGetSystemTick();
+        u64 elapsed_ticks = (now_tick >= g_bgm.csnd_start_tick) ? (now_tick - g_bgm.csnd_start_tick) : 0;
+        u64 played_samples = (elapsed_ticks * static_cast<u64>(g_bgm.wav.sample_rate)) / SYSCLOCK_ARM11;
+        int cur_half = static_cast<int>((played_samples / CSND_RING_HALF_SAMPLES) & 1u);
+        if (cur_half != g_bgm.csnd_last_half) {
+            int finished_half = g_bgm.csnd_last_half;
+            g_bgm.csnd_last_half = cur_half;
+            bool stereo_ch = (g_bgm.wav.channels == 2 && csnd_bgm_ch_r_ >= 0);
+            if (!g_bgm.eof) {
+                fillCsndHalf(g_bgm, finished_half, stereo_ch);
+            } else {
+                fillCsndHalf(g_bgm, finished_half, stereo_ch); // zero-fill trailing silence
+                g_bgm.csnd_drain_halves++;
+                if (g_bgm.csnd_drain_halves >= 2) {
+                    g_bgm_stop_request = true;
+                }
+            }
+        }
+    }
+}
+
 void AudioEngine::update() {
     if (!initialized_ || suspended_) return;
 
@@ -859,6 +957,11 @@ void AudioEngine::update() {
         }
     }
 
+    // ---- BGM EOF drain stop request from streaming thread ----
+    if (g_bgm_stop_request) {
+        doStopMusic();
+    }
+
     // ---- BGM fade in/out ----
     if (fade_rate_ > 0.0f && music_gain_ != fade_target_) {
         float step = fade_rate_ * dt;
@@ -871,51 +974,19 @@ void AudioEngine::update() {
         }
     }
 
-    // ---- BGM buffer refill ----
-    if (!g_bgm.playing) return;
-
-    if (backend_ == AudioBackendKind::Ndsp) {
-        int active = 0;
-        for (int i = 0; i < 2; ++i) {
-            if (!g_bgm.eof && g_bgm.bufs[i].status == NDSP_WBUF_DONE) {
-                fillNdspBuffer(g_bgm, i);
-            }
-            if (g_bgm.bufs[i].status == NDSP_WBUF_PLAYING || g_bgm.bufs[i].status == NDSP_WBUF_QUEUED) {
-                active++;
-            }
-        }
-        if (active == 0) {
-            if (g_bgm.eof) {
-                doStopMusic();
-                return;
-            }
-            fillNdspBuffer(g_bgm, 0);
-            fillNdspBuffer(g_bgm, 1);
-            if (!g_bgm.eof) underrun_count_++;
-        }
-    } else if (backend_ == AudioBackendKind::Csnd) {
-        u64 elapsed_ticks = (now_tick >= g_bgm.csnd_start_tick) ? (now_tick - g_bgm.csnd_start_tick) : 0;
-        u64 played_samples = (elapsed_ticks * static_cast<u64>(g_bgm.wav.sample_rate)) / SYSCLOCK_ARM11;
-        int cur_half = static_cast<int>((played_samples / CSND_RING_HALF_SAMPLES) & 1u);
-        if (cur_half != g_bgm.csnd_last_half) {
-            int finished_half = g_bgm.csnd_last_half;
-            g_bgm.csnd_last_half = cur_half;
-            bool stereo_ch = (g_bgm.wav.channels == 2 && csnd_bgm_ch_r_ >= 0);
-            if (!g_bgm.eof) {
-                fillCsndHalf(g_bgm, finished_half, stereo_ch);
-            } else {
-                fillCsndHalf(g_bgm, finished_half, stereo_ch); // zero-fill trailing silence
-                g_bgm.csnd_drain_halves++;
-                if (g_bgm.csnd_drain_halves >= 2) {
-                    doStopMusic();
-                }
-            }
+    // ---- Single-thread fallback if background stream thread failed to start ----
+    if (!g_stream_thread) {
+        pumpBgm();
+        if (g_bgm_stop_request) {
+            doStopMusic();
         }
     }
 }
 
 void AudioEngine::onSuspend() {
-    if (!initialized_ || suspended_) return;
+    if (!initialized_) return;
+    StreamLockGuard guard(&g_stream_lock);
+    if (suspended_) return;
     suspended_ = true;
     if (backend_ == AudioBackendKind::Ndsp) {
         ndspChnSetPaused(BGM_CH, true);
@@ -936,7 +1007,9 @@ void AudioEngine::onSuspend() {
 }
 
 void AudioEngine::onResume() {
-    if (!initialized_ || !suspended_) return;
+    if (!initialized_) return;
+    StreamLockGuard guard(&g_stream_lock);
+    if (!suspended_) return;
     suspended_ = false;
     u64 now = svcGetSystemTick();
     g_last_tick = now;

@@ -2,8 +2,8 @@
 """Video baker for Z.A.T.O. 3DS Native Port.
 
 Bakes the Steam intro (raw_steam_assets/images/intro.webm) into:
-1. baked_romfs/vid/intro.zvid — ZVID container: 400x240 @ 20fps Baseline JPEG
-   frames (yuvj420p, q:v 6) with a 24-byte header + 8-byte-per-frame index.
+1. baked_romfs/vid/intro.zvid — ZVID container: 400x240 @ 30fps Baseline JPEG
+   frames (yuvj420p, q:v 5) with a 24-byte header + 8-byte-per-frame index.
 2. baked_romfs/snd/intro_vid.wav — 24000Hz stereo 4-bit IMA-ADPCM WAV using the
    exact same ffmpeg parameters as tools/audio_baker.py.
 """
@@ -15,7 +15,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-WIDTH, HEIGHT, FPS = 400, 240, 24
+WIDTH, HEIGHT, FPS = 400, 240, 30
 HEADER_FMT = "<4sHHHHHHII"  # magic, version, w, h, fps, bpp_dummy, reserved, frame_count, duration_ms
 
 
