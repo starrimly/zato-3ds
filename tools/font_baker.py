@@ -3,7 +3,7 @@
 
 Renders every glyph needed by the game (ASCII / Latin-1 / typographic punctuation /
 Cyrillic from the game's Courier font, CJK from Source Han Sans CN) at a fixed set of
-pixel sizes into one or more 2048x2048 alpha-only atlases, plus a compact metrics
+pixel sizes into one or more 1024x1024 alpha-only atlases, plus a compact metrics
 table the C++ engine uses for layout and drawing.
 
 Outputs (all under baked_romfs/font/):
@@ -30,6 +30,7 @@ font.bin layout (little endian):
      i8  xoff, yoff        cell top-left relative to (pen_x, line_top)
      u8  pad
 """
+import os
 import json
 import struct
 import sys
@@ -43,15 +44,14 @@ TRANS = ROOT / "translations"
 OUT = ROOT / "baked_romfs" / "font"
 
 LATIN_FONT = RAW / "cour.ttf"
-CJK_FONTS = [
-    Path(r"C:\Windows\Fonts\SourceHanSansCN-Medium.otf"),
-    Path(r"C:\Windows\Fonts\NotoSansSC-VF.ttf"),
-    Path(r"C:\Windows\Fonts\msyh.ttc"),
-    Path(r"C:\Windows\Fonts\simhei.ttf"),
-]
+FONT_DIR = Path(os.getenv("WINDIR", "")) / "Fonts"
+CJK_FONTS = [FONT_DIR / f for f in (
+    "SourceHanSansCN-Medium.otf", "NotoSansSC-VF.ttf", "msyh.ttc", "simhei.ttf"
+)]
+if os.getenv("ZATO_CJK_FONT"):
+    CJK_FONTS.insert(0, Path(os.environ["ZATO_CJK_FONT"]))
 
-LATIN_SIZES = [12, 14, 16, 20]
-CJK_SIZES = [12, 14, 16]
+LATIN_SIZES = CJK_SIZES = [12, 14]
 ATLAS_W = 1024
 ATLAS_H = 1024
 PAD = 3  # glyph padding >= 3px to prevent texture bleed while fitting <= 4 atlas pages
@@ -60,7 +60,7 @@ PAD = 3  # glyph padding >= 3px to prevent texture bleed while fitting <= 4 atla
 # Each wide tier at px = 2*base is rasterized at px, keeping horizontal detail
 # at full 2x physical resolution while the vertical axis is supersampled and
 # downscaled to 1*base px, so font.cpp can blit it 1:1 (no scale_y=0.5 blur).
-WIDE_BASE_SIZES = [12, 14, 16]
+WIDE_BASE_SIZES = [12, 14]
 
 # Punctuation shared by Latin and CJK typography.  When the CJK face covers
 # these code points, always render them with the CJK face so their weight,
@@ -180,8 +180,6 @@ class Shelf:
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    for old in OUT.glob("atlas_*"):
-        old.unlink()
 
     cjk_font = next((p for p in CJK_FONTS if p.exists()), None)
     if cjk_font is None:
@@ -250,7 +248,7 @@ def main() -> None:
         line_h = asc + desc
         size_meta[si] = (line_h, asc)
         if wide:
-            # All wide tiers (12px/14px/16px) carry the full mixed charset (EN + CJK)
+            # All wide tiers (12px/14px) carry the full mixed charset (EN + CJK)
             # so long top-screen lines that fall back to 12px never miss CJK glyphs.
             cps = sorted(set(latin_cps) | set(cjk_cps))
         else:
@@ -309,7 +307,7 @@ def main() -> None:
         ax, ay = pos
         cur_img.paste(crop, (ax, ay))
         records.append((cp, si, len(pages) - 1, ax, ay, cw, chh, adv, xoff, yoff))
-        if base in (16, 20) and cp in (0x41, 0x67, 0x4E2D, 0x6587, 0x2192):
+        if base in (12, 14) and cp in (0x41, 0x67, 0x4E2D, 0x6587, 0x2192):
             preview_items.append((ch, base, crop))
 
     assert len(pages) <= 6, f"Font atlas pages={len(pages)} exceeds 6 MiB budget!"
@@ -321,6 +319,12 @@ def main() -> None:
         png = OUT / f"atlas_{i}.png"
         rgba.save(png, optimize=True)
         (OUT / f"atlas_{i}.t3s").write_text(f"--atlas -f a8 -z auto\natlas_{i}.png\n", encoding="utf-8")
+
+    # Retire only sheets from a previous bake that the new page table no longer references.
+    for sheet in OUT.glob("atlas_*.*"):
+        number = sheet.stem[6:]
+        if sheet.suffix in {".png", ".t3s", ".t3x"} and number.isdigit() and int(number) >= len(pages):
+            sheet.unlink()
 
     # Metrics table
     records.sort(key=lambda r: (r[1], r[0]))

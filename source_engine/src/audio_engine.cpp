@@ -120,6 +120,7 @@ struct SfxSlot {
     int      ch = -1;
     ndspWaveBuf buf{};
     int16_t* linear_mem = nullptr;
+    int16_t* short_buffer = nullptr;
     bool     playing = false;
     float    gain = 1.0f;
     float    fade_target = 1.0f;
@@ -146,6 +147,11 @@ struct StreamLockGuard {
 };
 
 void resetSfxSlot(SfxSlot& slot) {
+    if (slot.short_buffer) {
+        linearFree(slot.linear_mem);
+        slot.linear_mem = slot.short_buffer;
+        slot.short_buffer = nullptr;
+    }
     slot.playing = false;
     slot.gain = 1.0f;
     slot.fade_target = 1.0f;
@@ -174,7 +180,7 @@ void stopSfxChannel(AudioBackendKind backend, int ch) {
         ndspChnWaveBufClear(ch);
     } else if (backend == AudioBackendKind::Csnd) {
         CSND_SetPlayStateR(static_cast<u32>(ch), 0);
-        csndExecCmds(false);
+        csndExecCmds(true); // Wait before reusing or releasing a narration buffer.
     }
 }
 
@@ -622,9 +628,9 @@ void AudioEngine::shutdown() {
         if (csnd_bgm_ch_r_ >= 0) CSND_SetPlayStateR(static_cast<u32>(csnd_bgm_ch_r_), 0);
         for (SfxSlot& slot : g_sfx) {
             if (slot.ch >= 0) CSND_SetPlayStateR(static_cast<u32>(slot.ch), 0);
-            resetSfxSlot(slot);
         }
         csndExecCmds(true);
+        for (SfxSlot& slot : g_sfx) resetSfxSlot(slot);
     }
 
     g_bgm.playing = false;
@@ -778,6 +784,7 @@ void AudioEngine::playSound(uint32_t audio_id, float gain) {
         if (c.id == audio_id || c.id == kNoTex) { clip = &c; break; }
     }
     WavInfo wi;
+    int16_t* narration = nullptr;
     size_t total_frames = 0;
     if (clip && clip->id == audio_id) {
         wi = clip->wav;
@@ -809,23 +816,34 @@ void AudioEngine::playSound(uint32_t audio_id, float gain) {
             }
         } else {
             size_t to_read = std::min<size_t>(wi.data_size, SFX_SLOT_BYTES);
-            size_t got = fread(slot->linear_mem, 1, to_read, f);
+            if (manifest_[audio_id].find("/voice_poem") != std::string::npos &&
+                wi.channels == 1 && wi.data_size <= 1024*1024) {
+                narration = static_cast<int16_t*>(linearAlloc(wi.data_size));
+                if (!narration) { fclose(f); return; }
+                to_read = wi.data_size;
+            }
+            size_t got = fread(narration ? narration : slot->linear_mem, 1, to_read, f);
             total_frames = got / (static_cast<size_t>(wi.channels) * sizeof(int16_t));
         }
         fclose(f);
 
         if (total_frames == 0) {
+            if (narration) linearFree(narration);
             resetSfxSlot(*slot);
             return;
         }
 
-        if (clip) {
+        if (clip && !narration) {
             clip->id = audio_id;
             clip->wav = wi;
             clip->pcm.assign(slot->linear_mem, slot->linear_mem + total_frames*wi.channels);
         }
     }
     resetSfxSlot(*slot);
+    if (narration) {
+        slot->short_buffer = slot->linear_mem;
+        slot->linear_mem = narration;
+    }
     slot->gain = std::clamp(gain, 0.f, 1.f);
     if (backend_ == AudioBackendKind::Ndsp) {
         ndspChnSetRate(slot->ch, static_cast<float>(wi.sample_rate));

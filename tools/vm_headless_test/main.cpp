@@ -70,6 +70,12 @@ int main(int argc, char** argv) {
         check(vm.state().lang_mode == zato::LangMode::BILINGUAL &&
               vm.state().subtitle_dock == zato::SubtitleDock::BOTTOM_SCREEN &&
               vm.state().current_chapter == chapters[1], "cold fields");
+        const auto automatic = vm.slotInfo(zato::ScriptVM::kAuto);
+        check(automatic.exists && automatic.chapter > 1 && automatic.chapter <= chapters.size() &&
+              vm.loadSlot(zato::ScriptVM::kAuto) && vm.state().current_chapter == chapters[automatic.chapter-1],
+              "cold auto chapter");
+        check(vm.state().cleared, "persistent completion");
+        puts("[GATE2] manual + auto + completion flag OK");
         puts("[GATE2 PASS] cold process");
         return 0;
     }
@@ -102,6 +108,7 @@ int main(int argc, char** argv) {
     };
     vm.state().lang_mode = zato::LangMode::BILINGUAL;
     size_t page_count = 0;
+    uint32_t cards[2] = {}, last_card = zato::kNoTex;
     bool adv = false, nvl = false, centered = false, school = false, cafe = false;
     std::vector<bool> visited(chapters.size());
 
@@ -118,6 +125,11 @@ int main(int argc, char** argv) {
             vm.clearPendingMovie();
         }
         vm.update(0.1f);
+        if (vm.state().poem && vm.state().poem_text != zato::kNoTex && last_card != vm.state().poem_text) {
+            last_card = vm.state().poem_text;
+            ++cards[vm.state().poem-1];
+            render();
+        }
         if (vm.isTransitioning()) {
             vm.skipTransition();
         }
@@ -157,6 +169,10 @@ int main(int argc, char** argv) {
     printf("adv=%d nvl=%d centered=%d school=%d cafe=%d\n", adv,nvl,centered,school,cafe);
     printf("[GATE2] paginated waits=%zu\n", page_count);
     check(page_count > 0, "long bilingual dialogue");
+    printf("[GATE2] poetry cards %u + %u\n", cards[0], cards[1]);
+    check(cards[0] == 2 && cards[1] == 2, "both poem cards per recording");
+    check(vm.state().cleared && fs::exists(save_dir + "/save_auto.dat") &&
+          vm.slotInfo(zato::ScriptVM::kAuto).exists, "automatic save and completion");
     renderer.shutdown();
     check(adv && nvl && centered, "ADV, unnamed NVL and centered SAY reached");
     check(school && cafe, "ep1_00818 + ep2d1_02621 reached");

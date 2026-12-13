@@ -95,6 +95,15 @@ def main() -> None:
             return rel, pr["ok"], pr.get("error", ""), 0, pr.get("info", {})
         safe_name = rel.replace("/", "_").replace(".", "_") + ".wav"
         out_wav = args.out_dir / safe_name
+        if rel.lower() in {"voice/poem1clean.mp3", "voice/poem2clean.mp3"}:
+            # Full recitations fit a single 1 MiB mono buffer while BGM keeps playing.
+            args.out_dir.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(f), "-ac", "1", "-ar", "16000",
+                            "-c:a", "pcm_s16le", str(out_wav)], check=True)
+            sz = out_wav.stat().st_size
+            if not 64 < sz <= 1048576:
+                raise ValueError("Poem narration exceeds 1 MiB")
+            return rel, True, "", sz, {"baked": out_wav.name, "bytes": sz, "codec": "pcm_s16le", "sr": 16000}
         ok, err = transcode_ima_adpcm(f, out_wav, args.sample_rate, rel.lower() in music)
         sz = out_wav.stat().st_size if ok else 0
         return rel, ok, err, sz, {"baked": out_wav.name, "bytes": sz, "codec": "adpcm_ima_wav", "sr": args.sample_rate}

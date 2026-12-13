@@ -50,7 +50,7 @@ enum TouchAction : uint32_t {
     TA_BACKLOG_UP = 50, TA_BACKLOG_DOWN = 51, TA_BACKLOG_CLOSE = 52,
     TA_GALLERY_PREV = 60, TA_GALLERY_NEXT = 61, TA_GALLERY_OPEN = 62, TA_GALLERY_BACK = 63,
     TA_CREDITS_NEXT = 70, TA_CREDITS_BACK = 71,
-    TA_MOVIE_SKIP = 80,
+    TA_MOVIE_SKIP = 80, TA_LOAD_AUTO = 81,
     TA_FIRST_LANG0 = 85, TA_FIRST_LANG1 = 86, TA_FIRST_LANG2 = 87,
     TA_ROW0 = 100, // menu rows: TA_ROW0 + index
 };
@@ -60,6 +60,8 @@ struct SlotInfo {
     bool        corrupted = false;
     std::string preview;
     uint64_t    timestamp = 0;
+    uint32_t    tex_id = kNoTex;
+    unsigned    chapter = 0;
 };
 
 // Persistent Steam-original GUI texture slots (romfs:/tex/gui_*.t3x).
@@ -117,6 +119,7 @@ struct UiState {
     int     gallery_cursor = 0;
     int     gallery_scroll = 0;
     uint32_t gallery_tex = kNoTex;
+    float zoom = 1, pan_x = 0, pan_y = 0;
     bool    gallery_locked = false;
     int     credits_page = 0;
     TitleOverlay title_overlay = TitleOverlay::None;
@@ -128,6 +131,13 @@ struct UiState {
 };
 
 struct RenderState {
+    bool cleared = false;
+    int poem = 0;
+    uint32_t poem_text = kNoTex;
+    float poem_seconds = 0;
+    bool jammed = false;
+    float progress = 0;
+    std::string tape;
     // ---- scene ----
     Scene     cur;
     Scene     prev;
@@ -187,7 +197,7 @@ struct RenderState {
     int      gallery_index = 0;
     uint32_t gallery_tex_id = kNoTex;
     int      gallery_total = 0;
-    bool     slot_exists[13] = {false};
+    bool     slot_exists[14] = {false};
 
     float music_vol = 0.85f;
     float sound_vol = 1.00f;
@@ -360,6 +370,8 @@ private:
     void drawSplashTop(const UiState& ui, float eye);
     void drawFirstLangTop(const UiState& ui, float eye);
 
+    void drawSlots(const RenderState&, const SlotInfo*, bool loading);
+    float levels_[5]{};
     void drawArchiveBottom(const RenderState& st);
     void drawDashboard(const RenderState& st);
     void drawReader(const RenderState& st);

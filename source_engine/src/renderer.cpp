@@ -1,4 +1,6 @@
 #include "renderer.h"
+#include "poem_overlay.h"
+#include <ctime>
 #include "ui_strings.h"
 #include "util.h"
 #include "video_player.h"
@@ -833,6 +835,10 @@ const Renderer::DialogueLayoutCache& Renderer::getDialogueLayout(const RenderSta
 }
 
 void Renderer::drawGameTop(const RenderState& st, float eye) {
+    if (st.poem && st.cinema && lines_en_ && st.poem_text != kNoTex) {
+        drawPoem(font_, st.poem, st.poem_seconds, eye, lines_en_->get(st.poem_text), false);
+        return;
+    }
     // Determine whether Steam-style framed viewport above the dialogue box is active.
     const bool has_dialogue =
         st.window_alpha > 0.01f && !st.hide_ui && !st.nvl_visible && !st.text_centered &&
@@ -984,10 +990,10 @@ void Renderer::drawTextBox(const RenderState& st, float eye) {
         }
         if (st.waiting && st.reveal_done) {
             float pulse = 0.45f + 0.55f * std::fabs(std::sin(static_cast<float>(osGetTime() % 10000ULL) * 0.00157f));
-            float tx = kTopW - 18.0f + fg;
-            float ty = kTopH - 14.0f;
+            float tx = kTopW - 20.0f + fg;
+            float ty = kTopH - 16.0f;
             uint32_t tri_col = withAlpha(COL_WHITE, alpha * pulse);
-            C2D_DrawTriangle(tx, ty, tri_col, tx + 7.0f, ty, tri_col, tx + 3.5f, ty + 5.0f, tri_col, 0.86f);
+            C2D_DrawTriangle(tx, ty, tri_col, tx + 7.0f, ty, tri_col, tx + 4.0f, ty + 5.0f, tri_col, 0.86f);
         }
         return;
     }
@@ -1053,7 +1059,7 @@ void Renderer::drawTextBox(const RenderState& st, float eye) {
         float tx = box_x + box_w - (has_portrait ? 84.0f : 16.0f) + fg;
         float ty = box_y + box_h - 11.0f;
         uint32_t tri_col = withAlpha(COL_WHITE, alpha * pulse);
-        C2D_DrawTriangle(tx, ty, tri_col, tx + 7.0f, ty, tri_col, tx + 3.5f, ty + 5.0f, tri_col, 0.86f);
+        C2D_DrawTriangle(tx, ty, tri_col, tx + 7.0f, ty, tri_col, tx + 4.0f, ty + 5.0f, tri_col, 0.86f);
     }
 }
 
@@ -1146,6 +1152,10 @@ void Renderer::drawTitleTop(const UiState& ui_state, const RenderState& st, floa
         }
     }
 
+    if (st.cleared) {
+        C2D_DrawRectSolid(0,0,.32f,400,240,withAlpha(COL_BG,.62f));
+        font_.drawRight(380,208,font_.sizeIndex(12),"28.12.1986",COL_MUTED,.54f);
+    }
     if (st.cinema) {
         drawTitleSnow(eye);
         // Fade into the printed left margin without covering the portrait.
@@ -1227,12 +1237,13 @@ void Renderer::drawTop(C3D_RenderTarget* target, const RenderState& st, const Ui
             drawTitleTop(ui_state, st, eye);
             break;
         case AppMode::Gallery: {
-            uint32_t tid = ui_state.gallery_tex;
+            uint32_t tid = ui_state.gallery_locked ? kNoTex : ui_state.gallery_tex;
             C2D_SpriteSheet sheet = getOrLoadTexture(tid);
             if (sheet) {
                 C2D_Image img = C2D_SpriteSheetGetImage(sheet, 0);
-                C2D_DrawImageAt(img, img_x, 0, 0.10f, nullptr, img_w / img.subtex->width, kTopH / img.subtex->height);
-                drawTitleSnow(eye);
+                float w = img_w * ui_state.zoom, h = kTopH * ui_state.zoom;
+                C2D_DrawImageAt(img, roundf((400-w)/2+img_shift+ui_state.pan_x), roundf((240-h)/2+ui_state.pan_y),
+                                .1f,nullptr,w/img.subtex->width,h/img.subtex->height);
             } else if (ui_state.gallery_locked) {
                 C2D_SpriteSheet lk = getOrLoadTexture(namedTexture("cglocked"));
                 if (lk) {
@@ -1267,7 +1278,9 @@ void Renderer::drawTop(C3D_RenderTarget* target, const RenderState& st, const Ui
         case AppMode::Game:
         default:
             if (st.show_menu && st.menu_tab == MenuTab::GALLERY) {
-                C2D_SpriteSheet sheet = getOrLoadTexture(st.gallery_tex_id);
+                const size_t index = static_cast<size_t>(st.gallery_index);
+                bool unlocked = gallery && index < gallery->unlocked.size() && gallery->unlocked[index];
+                C2D_SpriteSheet sheet = getOrLoadTexture(unlocked ? st.gallery_tex_id : namedTexture("cglocked"));
                 if (sheet) {
                     C2D_Image img = C2D_SpriteSheetGetImage(sheet, 0);
                     C2D_DrawImageAt(img, img_x, 0, 0.10f, nullptr, img_w / img.subtex->width, kTopH / img.subtex->height);
@@ -1316,78 +1329,47 @@ void Renderer::drawFooter(const std::string& hint) {
 }
 
 void Renderer::drawArchiveBottom(const RenderState& st) {
-    // Scheme A (Default): Soviet CRT Archive Sub-screen (ADR-004).
-    drawHeader(st);
-    const int si12 = font_.sizeIndex(12);
-    const int si14 = font_.sizeIndex(14);
+    int si = font_.sizeIndex(12);
+    auto paper = COL_WHITE;
+    const bool disturbed = st.cinema && ((st.snow_mask & 12) || st.jammed ||
+                                          st.tape.find("/signal_") != std::string::npos);
+    const auto accent = disturbed ? COL_ACCENT : COL_AMBER;
+    const float t = (osGetTime()%60000) * .001f;
+    char buf[80];
+    const char* language = st.lang_mode == LangMode::EN_ONLY ? "EN" :
+                           st.lang_mode == LangMode::ZH_ONLY ? "ZH" : "EN/ZH";
+    snprintf(buf,sizeof(buf),"%s   %s%s", st.current_chapter.c_str(), language, st.auto_play ? "  AUTO" : "");
+    font_.draw(20,16,si,buf,COL_MUTED,.3f);
+    snprintf(buf,sizeof(buf),"%3d%%", int(st.progress*100));
+    font_.drawRight(300,16,si,buf,paper,.3f);
+    C2D_DrawRectSolid(20,40,.3f,280,1,COL_LINE);
+    C2D_DrawRectSolid(20,40,.31f,roundf(st.progress*280),1,COL_AMBER);
 
-    // Central CRT archive frame
-    const float fx = 14.0f, fy = 34.0f, fw = kBotW - 28.0f, fh = 158.0f;
-    C2D_DrawRectSolid(fx, fy, 0.22f, fw, fh, C2D_Color32(11, 11, 13, 200));
-    drawNineSlice(GUI_FRAME, fx, fy, fw, fh, 14.0f, 14.0f, 12.0f, 12.0f, 0.24f, 0.85f);
-    regions_.push_back({fx, fy, fw, fh, TA_NEXT});
-
-    // Episode seal (luminance-keyed ep1/ep2/ep3)
-    int ep_slot = GUI_EP1;
-    if (st.current_chapter.find("ep2") != std::string::npos) ep_slot = GUI_EP2;
-    else if (st.current_chapter.find("ep3") != std::string::npos) ep_slot = GUI_EP3;
-    if (gui_tex_[ep_slot]) {
-        C2D_Image ep = C2D_SpriteSheetGetImage(gui_tex_[ep_slot], 0);
-        float s = std::min(140.0f / ep.subtex->width, 44.0f / ep.subtex->height);
-        C2D_DrawImageAt(ep, (kBotW - ep.subtex->width * s) * 0.5f, fy + 14.0f, 0.28f, nullptr, s, s);
-    } else {
-        font_.drawCentered(kBotW * 0.5f, fy + 26.0f, si14,
-                           st.current_chapter.empty() ? "VORKUTA-5" : st.current_chapter,
-                           COL_AMBER, 0.28f);
+    drawFrame(20,88,280,60,COL_LINE,1,.25f);
+    std::string name = st.tape.empty() ? "—" : st.tape.substr(st.tape.find_last_of('/')+1);
+    auto ext = name.rfind('_');
+    if (ext != std::string::npos) name.resize(ext);
+    for (auto& c : name) if (c == '_') c = ' ';
+    while (font_.measure(name,si)>176 && !name.empty()) name.pop_back();
+    font_.draw(32,100,si,name,paper,.3f);
+    snprintf(buf,sizeof(buf),"4625.%d kHz", disturbed ? int(4+3*sinf(t*1.57f)) : 0);
+    font_.draw(32,120,si,disturbed ? buf : "4625 kHz",COL_MUTED,.3f);
+    for (int i=0;i<5;++i) {
+        float target = st.tape.empty() || st.music_vol == 0 ? 1.f : 16+8*sinf(t*1.8f+i)+6*sinf(t*2.2f+i*3);
+        levels_[i] += (target-levels_[i])*std::clamp(st.frame_ms/280.f,0.f,1.f);
+        float h = std::max(1.f,roundf(levels_[i]));
+        C2D_DrawRectSolid(232+12*i,132-h,.32f,8,h,accent);
     }
-
-    // Subtle amber progress hairline & archive status
-    C2D_DrawRectSolid(fx + 24.0f, fy + 74.0f, 0.27f, fw - 48.0f, 1.0f, COL_LINE);
-    C2D_DrawRectSolid(fx + 24.0f, fy + 74.0f, 0.28f, 6.0f, 2.0f, COL_ACCENT);
-
-    std::string mode_line = ui(UI_OPT_LANGUAGE, st.lang_mode) + ": " +
-        ui(st.lang_mode == LangMode::EN_ONLY ? UI_LANG_EN
-           : (st.lang_mode == LangMode::BILINGUAL ? UI_LANG_BI : UI_LANG_ZH), st.lang_mode);
-    font_.drawCentered(kBotW * 0.5f, fy + 88.0f, si12, mode_line, COL_WHITE, 0.28f);
-
-    const std::string& peek_lbl =
-        (st.lang_mode == LangMode::EN_ONLY) ? ui(UI_PEEK_EN_HINT, st.lang_mode) :
-        (st.lang_mode == LangMode::ZH_ONLY) ? ui(UI_PEEK_ZH_HINT, st.lang_mode) :
-                                              ui(UI_PEEK_BI_HINT, st.lang_mode);
-    const bool peek_lit = (st.lang_mode != LangMode::BILINGUAL) && (st.peek_zh_held || st.peek_zh_toggled);
-    font_.drawCentered(kBotW * 0.5f, fy + 108.0f, si12, peek_lbl,
-                       peek_lit ? COL_AMBER : COL_MUTED, 0.28f);
-
-    const std::string auto_lbl = std::string(ui(UI_BTN_AUTO, st.lang_mode)) + ": " +
-        ui(st.auto_play ? UI_STATUS_ON : UI_STATUS_OFF, st.lang_mode);
-    font_.drawCentered(kBotW * 0.5f, fy + 128.0f, si12, auto_lbl,
-                       st.auto_play ? COL_AMBER : COL_MUTED, 0.28f);
-
-    // Bottom 34px single-row 6-action film dock (also ensures Old 3DS/2DS ZL/ZR parity)
-    struct DockBtn { int label; const char* key; uint32_t action; bool active; };
-    const DockBtn dock[6] = {
-        {UI_BTN_LANG,  "L",   TA_LANG,  false},
-        {UI_DOCK_BOT_BTN, "SEL", TA_DOCK, false},
-        {UI_BTN_QSAVE, "ZL",  TA_QSAVE, false},
-        {UI_BTN_QLOAD, "ZR",  TA_QLOAD, false},
-        {UI_BTN_LOG,   "X",   TA_LOG,   false},
-        {UI_BTN_MENU,  "STA", TA_MENU,  false},
-    };
-    C2D_DrawRectSolid(0.0f, 200.0f, 0.26f, kBotW, 40.0f, C2D_Color32(11, 11, 13, 232));
-    C2D_DrawRectSolid(0.0f, 200.0f, 0.27f, kBotW, 1.0f, COL_LINE);
-    const float bw = 50.0f, gap = 2.0f, sx = 5.0f;
-    for (int i = 0; i < 6; ++i) {
-        float bx = sx + i * (bw + gap);
-        regions_.push_back({bx, 204.0f, bw, 32.0f, dock[i].action});
-        C2D_DrawRectSolid(bx, 204.0f, 0.28f, bw, 32.0f, COL_BTN);
-        drawFrame(bx, 204.0f, bw, 32.0f, dock[i].active ? COL_AMBER : COL_LINE, 1.0f, 0.29f);
-        font_.drawCentered(bx + bw * 0.5f, 207.0f, si12, ui(dock[i].label, st.lang_mode), COL_WHITE, 0.30f);
-        font_.drawCentered(bx + bw * 0.5f, 221.0f, si12, dock[i].key, COL_AMBER, 0.30f);
-    }
+    if (st.date_str < 7) snprintf(buf,sizeof(buf),"%02u.12.1986",unsigned(st.date_str+19));
+    else snprintf(buf,sizeof(buf),"1986");
+    font_.draw(20,196,si,buf,COL_AMBER,.3f);
+    font_.drawRight(300,196,si,"// ЗАТО ВОРКУТА-5",paper,.3f);
+    regions_.push_back({0,0,320,64,TA_LANG});
+    regions_.push_back({0,64,320,104,TA_MENU});
+    regions_.push_back({0,168,320,72,TA_LOG});
 }
 
 void Renderer::drawDashboard(const RenderState& st) {
-    // De-AI-ified Quick Grid option (bottom_style == 1): translucent dark noise + amber/paper hairlines.
     drawHeader(st);
     struct Btn { int label; int sub; uint32_t action; };
     static const Btn btns[9] = {
@@ -1402,7 +1384,7 @@ void Renderer::drawDashboard(const RenderState& st) {
         {UI_BTN_MENU, UI_SUB_MENU, TA_MENU},
     };
     for (int i = 0; i < 9; ++i) {
-        float x = 10.0f + static_cast<float>(i % 3) * 102.0f;
+        float x = 12.0f + static_cast<float>(i % 3) * 100.0f;
         float y = 36.0f + static_cast<float>(i / 3) * 56.0f;
         bool active = false;
         std::string sub = ui(btns[i].sub, st.lang_mode);
@@ -1471,12 +1453,12 @@ void Renderer::drawReader(const RenderState& st) {
 
 void Renderer::drawBacklog(const RenderState& st, const std::vector<BilingualLine>& backlog) {
     drawHeader(st);
-    C2D_DrawRectSolid(4, 30, 0.25f, kBotW - 8.0f, 190.0f, COL_PANEL);
-    drawFrame(4, 30, kBotW - 8.0f, 190.0f, COL_LINE, 1.0f, 0.27f);
+    C2D_DrawRectSolid(4, 28, 0.25f, kBotW - 8.0f, 192.0f, COL_PANEL);
+    drawFrame(4, 28, kBotW - 8.0f, 192.0f, COL_LINE, 1.0f, 0.27f);
     int si = font_.sizeIndex(12);
-    font_.draw(10.0f, 34.0f, si, ui(UI_BACKLOG_TITLE, st.lang_mode), COL_AMBER, 0.30f);
-    regions_.push_back({4, 30, kBotW - 18.0f, 95.0f, TA_BACKLOG_UP});
-    regions_.push_back({4, 125, kBotW - 18.0f, 95.0f, TA_BACKLOG_DOWN});
+    font_.draw(12.0f, 32.0f, si, ui(UI_BACKLOG_TITLE, st.lang_mode), COL_AMBER, 0.30f);
+    regions_.push_back({4, 28, kBotW - 20.0f, 96.0f, TA_BACKLOG_UP});
+    regions_.push_back({4, 124, kBotW - 20.0f, 96.0f, TA_BACKLOG_DOWN});
     regions_.push_back({kBotW - 60.0f, 30.0f, 56.0f, 22.0f, TA_BACKLOG_CLOSE});
 
     int total = static_cast<int>(backlog.size());
@@ -1552,14 +1534,14 @@ void Renderer::drawSettingsList(const RenderState& st) {
         const int i = scroll + vis;
         float y = Renderer::kSettingsStartY + static_cast<float>(vis) * Renderer::kSettingsRowH;
         bool sel = (st.menu_cursor == i);
-        regions_.push_back({6.0f, y, kBotW - 18.0f, Renderer::kSettingsBoxH,
+        regions_.push_back({8.0f, y, kBotW - 20.0f, Renderer::kSettingsBoxH,
                              TA_ROW0 + static_cast<uint32_t>(i)});
         C2D_DrawRectSolid(6.0f, y, 0.29f, kBotW - 18.0f, Renderer::kSettingsBoxH,
                           sel ? COL_BTN_ON : COL_BTN);
-        drawFrame(6.0f, y, kBotW - 18.0f, Renderer::kSettingsBoxH,
+        drawFrame(8.0f, y, kBotW - 20.0f, Renderer::kSettingsBoxH,
                   sel ? COL_AMBER : COL_LINE, 1.0f, 0.31f);
         if (sel) {
-            C2D_DrawRectSolid(6.0f, y + 1.0f, 0.32f, 3.0f, Renderer::kSettingsBoxH - 2.0f, COL_AMBER);
+            C2D_DrawRectSolid(8.0f, y + 1.0f, 0.32f, 4.0f, Renderer::kSettingsBoxH - 2.0f, COL_AMBER);
         }
         float textY = y + (Renderer::kSettingsBoxH - font_.lineHeight(si)) * 0.5f;
         font_.draw(13.0f, textY, si, ui(labels[i], st.lang_mode), sel ? COL_AMBER : COL_WHITE, 0.32f);
@@ -1680,14 +1662,14 @@ void Renderer::drawGalleryBottom(const UiState& ui_state, const RenderState& st,
     int total = gallery ? static_cast<int>(gallery->entries.size()) : 0;
     const int cols = 3, rows = 3;
     const int si = font_.sizeIndex(12);
-    const float cell_w = 94.0f;
-    const float cell_h = 50.0f;
+    const float cell_w = 96.0f;
+    const float cell_h = 48.0f;
     const float start_y = in_system_menu ? 44.0f : 32.0f;
-    const float row_step = in_system_menu ? 55.0f : 58.0f;
+    const float row_step = 56.0f;
     for (int r = 0; r < rows; ++r) {
         for (int c = 0; c < cols; ++c) {
             int idx = scroll + r * cols + c;
-            float x = 11.0f + c * 102.0f;
+            float x = 12.0f + c * 100.0f;
             float y = start_y + r * row_step;
             regions_.push_back({x, y, cell_w, cell_h, TA_ROW0 + static_cast<uint32_t>(r * cols + c)});
             if (idx >= total) {
@@ -1724,6 +1706,45 @@ void Renderer::drawGalleryBottom(const UiState& ui_state, const RenderState& st,
     }
 }
 
+void Renderer::drawSlots(const RenderState& st, const SlotInfo* slots, bool loading) {
+    int si = font_.sizeIndex(12);
+    int page = (st.menu_cursor / 6)*6;
+    for (int i=0; i<6; ++i) {
+        int id = page+i+1;
+        float x = 12+(i%3)*100, y = 44+(i/3)*72;
+        bool selected = st.menu_cursor == page+i;
+        regions_.push_back({x,y,96,68,TA_ROW0+uint32_t(i)});
+        drawFrame(x,y,96,68,selected ? COL_AMBER : COL_LINE,1,.3f);
+        if (!slots) continue;
+        const auto& slot = slots[id];
+        char label[32];
+        snprintf(label,sizeof(label),"%02d",id);
+        font_.draw(x+4,y+4,si,label,selected ? COL_AMBER : COL_WHITE,.36f);
+        if (!slot.exists) {
+            font_.drawCentered(x+48,y+28,si,ui(slot.corrupted ? UI_SLOT_CORRUPTED : UI_SLOT_EMPTY,st.lang_mode),
+                               slot.corrupted ? COL_ACCENT : COL_MUTED,.32f);
+            continue;
+        }
+        auto sheet = getOrLoadTexture(slot.tex_id);
+        if (sheet) {
+            auto img = C2D_SpriteSheetGetImage(sheet,0);
+            C2D_DrawImageAt(img,x+24,y+4,.32f,nullptr,68.f/img.subtex->width,40.f/img.subtex->height);
+        }
+        snprintf(label,sizeof(label),"%02u",slot.chapter);
+        font_.draw(x+4,y+28,si,label,COL_AMBER,.36f);
+        time_t stamp = slot.timestamp;
+        const auto* tm = std::localtime(&stamp);
+        if (tm) {
+            std::strftime(label,sizeof(label),"%m/%d %H:%M",tm);
+            font_.drawCentered(x+48,y+48,si,label,COL_WHITE,.36f);
+        }
+    }
+    if (loading && slots && slots[13].exists) {
+        drawButton(12,188,108,20,ui(UI_AUTO_LOAD,st.lang_mode),"",false,true,TA_LOAD_AUTO);
+        font_.drawRight(308,192,si,ui(UI_LOAD_KEYS,st.lang_mode),COL_MUTED,.32f);
+    } else font_.drawCentered(160,192,si,ui(loading ? UI_HINT_LOAD_OPS : UI_HINT_SAVE_OPS,st.lang_mode),COL_MUTED,.32f);
+}
+
 void Renderer::drawSystemMenu(const RenderState& st, const UiState& ui_state, const std::vector<std::string>& chapters,
                               const SlotInfo* slots, const GalleryData* gallery) {
     if (ui_state.show_diagnostics) {
@@ -1734,12 +1755,12 @@ void Renderer::drawSystemMenu(const RenderState& st, const UiState& ui_state, co
     drawHeader(st);
     static const int tabs[5] = {UI_TAB_SAVE, UI_TAB_LOAD, UI_TAB_CHAPTERS, UI_TAB_GALLERY, UI_TAB_SETTINGS};
     for (int i = 0; i < 5; ++i) {
-        float x = 4.0f + i * 63.0f;
+        float x = i * 64.0f;
         bool sel = (static_cast<int>(st.menu_tab) == i);
-        regions_.push_back({x, 20.0f, 61.0f, 18.0f, TA_TAB0 + static_cast<uint32_t>(i)});
-        C2D_DrawRectSolid(x, 20.0f, 0.28f, 61.0f, 18.0f, sel ? COL_BTN_ON : COL_BTN);
-        drawFrame(x, 20.0f, 61.0f, 18.0f, sel ? COL_AMBER : COL_LINE, 1.0f, 0.30f);
-        font_.drawCentered(x + 30.5f, 22.0f, font_.sizeIndex(12), ui(tabs[i], st.lang_mode),
+        regions_.push_back({x, 20.0f, 64.0f, 20.0f, TA_TAB0 + static_cast<uint32_t>(i)});
+        C2D_DrawRectSolid(x, 20.0f, 0.28f, 64.0f, 20.0f, sel ? COL_BTN_ON : COL_BTN);
+        drawFrame(x, 20.0f, 64.0f, 20.0f, sel ? COL_AMBER : COL_LINE, 1.0f, 0.30f);
+        font_.drawCentered(x + 32.0f, 24.0f, font_.sizeIndex(12), ui(tabs[i], st.lang_mode),
                            sel ? COL_AMBER : COL_WHITE, 0.32f);
     }
 
@@ -1752,38 +1773,19 @@ void Renderer::drawSystemMenu(const RenderState& st, const UiState& ui_state, co
         bool locked = false;
         drawGalleryBottom(tmp, st, gallery, st.gallery_index, (st.gallery_index / 9) * 9, &tex, &locked, true);
     } else if (st.menu_tab == MenuTab::SAVE || st.menu_tab == MenuTab::LOAD) {
-        int page = (st.menu_cursor / 6) * 6;
-        for (int i = 0; i < 6 && (page + i) < 12; ++i) {
-            int slot = page + i + 1;
-            bool sel = (st.menu_cursor == page + i);
-            float sx = 12.0f + (i % 3) * 100.0f;
-            float sy = 48.0f + (i / 3) * 76.0f;
-            regions_.push_back({sx, sy, 94.0f, 64.0f, TA_ROW0 + static_cast<uint32_t>(i)});
-            const SlotInfo& info = slots ? slots[slot] : SlotInfo{};
-            C2D_DrawRectSolid(sx, sy, 0.28f, 94.0f, 64.0f, sel ? COL_BTN_ON : COL_PANEL);
-            drawFrame(sx, sy, 94.0f, 64.0f, sel ? COL_AMBER : COL_LINE, sel ? 1.5f : 1.0f, 0.30f);
-            snprintf(line, sizeof(line), "%02d", slot);
-            font_.draw(sx + 6.0f, sy + 5.0f, si, line, sel ? COL_AMBER : COL_WHITE, 0.32f);
-            std::string prev = info.corrupted ? ui(UI_SLOT_CORRUPTED, st.lang_mode)
-                             : (info.exists ? utf8Prefix(info.preview, 10) : ui(UI_SLOT_EMPTY, st.lang_mode));
-            uint32_t pc = info.corrupted ? COL_ACCENT : (info.exists ? COL_WHITE : COL_MUTED);
-            font_.drawCentered(sx + 47.0f, sy + 40.0f, si, prev, pc, 0.32f);
-        }
-        font_.drawCentered(kBotW * 0.5f, 198.0f, si,
-                           ui(st.menu_tab == MenuTab::SAVE ? UI_HINT_SAVE_OPS : UI_HINT_LOAD_OPS, st.lang_mode),
-                           COL_MUTED, 0.32f);
+        drawSlots(st, slots, st.menu_tab == MenuTab::LOAD);
     } else if (st.menu_tab == MenuTab::CHAPTERS) {
-        C2D_DrawRectSolid(6.0f, 42.0f, 0.25f, kBotW - 12.0f, 164.0f, COL_PANEL);
-        drawFrame(6.0f, 42.0f, kBotW - 12.0f, 164.0f, COL_LINE, 1.0f, 0.27f);
+        C2D_DrawRectSolid(8.0f, 44.0f, 0.25f, kBotW - 16.0f, 156.0f, COL_PANEL);
+        drawFrame(8.0f, 44.0f, kBotW - 16.0f, 156.0f, COL_LINE, 1.0f, 0.27f);
         int total = static_cast<int>(chapters.size());
         int page = (st.menu_cursor / 6) * 6;
         for (int i = 0; i < 6 && (page + i) < total; ++i) {
             int idx = page + i;
             bool sel = (st.menu_cursor == idx);
-            float y = 46.0f + i * 26.0f;
-            regions_.push_back({10.0f, y, kBotW - 20.0f, 23.0f, TA_ROW0 + static_cast<uint32_t>(i)});
+            float y = 52.0f + i * 24.0f;
+            regions_.push_back({12.0f, y, kBotW - 24.0f, 20.0f, TA_ROW0 + static_cast<uint32_t>(i)});
             C2D_DrawRectSolid(10.0f, y, 0.29f, kBotW - 20.0f, 23.0f, sel ? COL_BTN_ON : COL_BTN);
-            drawFrame(10.0f, y, kBotW - 20.0f, 23.0f, sel ? COL_AMBER : COL_LINE, 1.0f, 0.30f);
+            drawFrame(12.0f, y, kBotW - 24.0f, 20.0f, sel ? COL_AMBER : COL_LINE, 1.0f, 0.30f);
             snprintf(line, sizeof(line), "%02d  %s", idx + 1, chapters[idx].c_str());
             font_.draw(16.0f, y + 4.0f, si, line, sel ? COL_AMBER : COL_WHITE, 0.32f);
         }
@@ -1791,10 +1793,10 @@ void Renderer::drawSystemMenu(const RenderState& st, const UiState& ui_state, co
         drawSettingsList(st);
     }
 
-    drawButton(  6.0f, 212.0f, 98.0f, 23.0f, ui(UI_MENU_RESUME, st.lang_mode), "", false, true, TA_MENU_RESUME);
-    drawButton(111.0f, 212.0f, 98.0f, 23.0f, ui(UI_MENU_RETURN_TITLE, st.lang_mode), "", false, true, TA_MENU_TITLE);
-    drawButton(216.0f, 212.0f, 98.0f, 23.0f, ui(UI_MENU_EXIT_GAME, st.lang_mode), "", false, true, TA_MENU_EXIT);
-    drawFrame(216.0f, 212.0f, 98.0f, 23.0f, COL_ACCENT, 1.5f, 0.33f);
+    drawButton(  8.0f, 212.0f, 96.0f, 24.0f, ui(UI_MENU_RESUME, st.lang_mode), "", false, true, TA_MENU_RESUME);
+    drawButton(112.0f, 212.0f, 96.0f, 24.0f, ui(UI_MENU_RETURN_TITLE, st.lang_mode), "", false, true, TA_MENU_TITLE);
+    drawButton(216.0f, 212.0f, 96.0f, 24.0f, ui(UI_MENU_EXIT_GAME, st.lang_mode), "", false, true, TA_MENU_EXIT);
+    drawFrame(216.0f, 212.0f, 96.0f, 24.0f, COL_ACCENT, 1.0f, 0.33f);
 
     if (ui_state.confirm_kind != 0 && ui_state.confirm_slot > 0) {
         C2D_DrawRectSolid(0.0f, 0.0f, 0.45f, kBotW, kBotH, C2D_Color32(11, 11, 13, 188));
@@ -1819,7 +1821,7 @@ void Renderer::drawTitleBottom(const UiState& ui_state, const RenderState& st, c
         hdr.current_chapter = ui(UI_TITLE_SETTINGS, st.lang_mode);
         drawHeader(hdr);
         drawSettingsList(st);
-        drawButton(110.0f, 212.0f, 100.0f, 23.0f, ui(UI_MENU_RESUME, st.lang_mode), "", false, true, TA_MENU_BACK);
+        drawButton(112.0f, 212.0f, 96.0f, 24.0f, ui(UI_MENU_RESUME, st.lang_mode), "", false, true, TA_MENU_BACK);
         return;
     }
     if (ui_state.title_overlay == TitleOverlay::Load) {
@@ -1827,27 +1829,8 @@ void Renderer::drawTitleBottom(const UiState& ui_state, const RenderState& st, c
         hdr.current_chapter = ui(UI_TAB_LOAD, st.lang_mode);
         drawHeader(hdr);
         int si = font_.sizeIndex(12);
-        int page = (st.menu_cursor / 6) * 6;
-        char line[160];
-        for (int i = 0; i < 6 && (page + i) < 12; ++i) {
-            int slot = page + i + 1;
-            bool sel = (st.menu_cursor == page + i);
-            float sx = 12.0f + (i % 3) * 100.0f;
-            float sy = 44.0f + (i / 3) * 80.0f;
-            regions_.push_back({sx, sy, 94.0f, 60.0f, TA_ROW0 + static_cast<uint32_t>(i)});
-            const SlotInfo& info = slots ? slots[slot] : SlotInfo{};
-            if (!drawUiTex(sel ? GUI_SLOT_HOVER : GUI_SLOT_IDLE, sx, sy, 0.28f, 94.0f, 60.0f, 0.95f)) {
-                C2D_DrawRectSolid(sx, sy, 0.28f, 94.0f, 60.0f, sel ? COL_BTN_ON : COL_PANEL);
-                drawFrame(sx, sy, 94.0f, 60.0f, sel ? COL_AMBER : COL_LINE, 1.0f, 0.30f);
-            }
-            snprintf(line, sizeof(line), "%02d", slot);
-            font_.draw(sx + 6.0f, sy + 4.0f, si, line, sel ? COL_AMBER : COL_WHITE, 0.32f);
-            std::string prev = info.corrupted ? ui(UI_SLOT_CORRUPTED, st.lang_mode)
-                             : (info.exists ? utf8Prefix(info.preview, 10) : ui(UI_SLOT_EMPTY, st.lang_mode));
-            uint32_t pc = info.corrupted ? COL_ACCENT : (info.exists ? COL_WHITE : COL_MUTED);
-            font_.drawCentered(sx + 47.0f, sy + 40.0f, si, prev, pc, 0.32f);
-        }
-        drawButton(110.0f, 214.0f, 100.0f, 20.0f, ui(UI_MENU_RESUME, st.lang_mode), "", false, true, TA_MENU_BACK);
+        drawSlots(st, slots, true);
+        drawButton(112.0f, 212.0f, 96.0f, 24.0f, ui(UI_MENU_RESUME, st.lang_mode), "", false, true, TA_MENU_BACK);
         if (ui_state.confirm_kind != 0 && ui_state.confirm_slot > 0) {
             C2D_DrawRectSolid(0.0f, 0.0f, 0.45f, kBotW, kBotH, C2D_Color32(11, 11, 13, 188));
             C2D_DrawRectSolid(24.0f, 76.0f, 0.46f, kBotW - 48.0f, 88.0f, C2D_Color32(11, 11, 13, 250));
@@ -1945,15 +1928,15 @@ void Renderer::drawMovieBottom(const RenderState& st) {
 
     const int si14 = font_.sizeIndex(14);
     const int si12 = font_.sizeIndex(12);
-    font_.drawCentered(kBotW * 0.5f, 82.0f, si14, "Z.A.T.O. // OPENING", COL_WHITE, 0.5f, true);
+    font_.drawCentered(kBotW * 0.5f, 80.0f, si14, "Z.A.T.O. // OPENING", COL_WHITE, 0.5f, true);
 
     float prog = (st.video_player) ? st.video_player->progress() : 0.0f;
     if (prog < 0.0f) prog = 0.0f;
     if (prog > 1.0f) prog = 1.0f;
-    const float bar_x = 40.0f, bar_y = 118.0f, bar_w = 240.0f, bar_h = 4.0f;
+    const float bar_x = 40.0f, bar_y = 120.0f, bar_w = 240.0f, bar_h = 4.0f;
     C2D_DrawRectSolid(bar_x, bar_y, 0.4f, bar_w, bar_h, C2D_Color32(58, 56, 52, 255));
     if (prog > 0.001f) {
-        C2D_DrawRectSolid(bar_x, bar_y, 0.45f, bar_w * prog, bar_h, COL_AMBER);
+        C2D_DrawRectSolid(bar_x, bar_y, 0.45f, roundf(bar_w * prog), bar_h, COL_AMBER);
     }
 
     const std::string& hint = ui(UI_MOVIE_SKIP_HINT, st.lang_mode);
@@ -1990,6 +1973,8 @@ void Renderer::drawBottom(const RenderState& st, const UiState& ui_state,
         default:
             if (st.show_menu) drawSystemMenu(st, ui_state, chapters, slots, gallery);
             else if (st.show_backlog) drawBacklog(st, backlog);
+            else if (st.poem && st.cinema && lines_zh_ && st.poem_text != kNoTex)
+                drawPoem(font_, st.poem, st.poem_seconds, 0, lines_zh_->get(st.poem_text), true);
             else if (st.subtitle_dock == SubtitleDock::BOTTOM_SCREEN) drawReader(st);
             else if (st.bottom_style == 1) drawDashboard(st);
             else drawArchiveBottom(st);

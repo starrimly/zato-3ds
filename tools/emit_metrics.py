@@ -48,7 +48,7 @@ def main() -> None:
     font_pages, font_sizes, font_glyphs = struct.unpack_from("<III", fb, 8)
     _, font_t3x_bytes = dir_size_bytes(ROOT / "baked_romfs" / "font", ".t3x")
     tex_count, tex_bytes = dir_size_bytes(ROOT / "baked_romfs" / "tex", ".t3x")
-    snd_count, snd_bytes = dir_size_bytes(ROOT / "baked_romfs" / "snd", ".wav")
+    snd_count, snd_bytes = dir_size_bytes(ROOT / "dist" / "romfs_win" / "snd", ".wav")
     thumb_count, thumb_bytes = dir_size_bytes(ROOT / "baked_romfs" / "thumb", ".t3x")
     vid_count, vid_bytes = dir_size_bytes(ROOT / "baked_romfs" / "vid")
 
@@ -83,7 +83,8 @@ def main() -> None:
         "script": {
             "zbin_version": rep.get("zbin_version"),
             "instructions": rep.get("instructions"),
-            "zbin_bytes": rep.get("zbin_bytes"),
+            "zbin_bytes": (ROOT / "baked_romfs" / "script.zbin").stat().st_size,
+            "zbin_payload_bytes": rep.get("zbin_bytes"),
             "total_strings": rep["total_strings"],
             "translated_strings": rep["translated_strings"],
             "dialogue_lines": rep.get("dialogue_lines"),

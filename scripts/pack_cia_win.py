@@ -125,7 +125,8 @@ def prepare_romfs_win() -> Path:
         )
 
     n_tex = _sync_dir(baked / "tex", romfs / "tex")
-    n_snd = _sync_dir(baked / "snd", romfs / "snd")
+    n_snd = _sync_dir(baked / "snd", romfs / "snd",
+                      predicate=lambda p: p.parent == baked / "snd" and p.suffix.lower() == ".wav")
     if (baked / "thumb").exists():
         _sync_dir(baked / "thumb", romfs / "thumb")
     if (baked / "vid").exists():
@@ -226,6 +227,13 @@ def _parse_romfs_files(romfs: memoryview) -> dict[str, int]:
                 )
                 f_name = bytes(romfs[f_base + f_off + 32 : f_base + f_off + 32 + f_name_len]).decode("utf-16le", "strict")
                 rel = f"{cur_prefix}/{f_name}" if cur_prefix else f_name
+                # Match the actual bytes inside the CIA to the inputs tested by Gate 2.
+                if any(p in {"", ".", ".."} or "\\" in p or ":" in p for p in rel.split("/")):
+                    raise RuntimeError("Invalid RomFS path")
+                start = l3_off + _data_off + _data_o
+                src = ROOT / "baked_romfs" / rel
+                if rel in files or not src.is_file() or romfs[start:start+data_sz] != src.read_bytes():
+                    raise RuntimeError(f"[CIA-WIN ROMFS FAIL] unexpected or changed asset {rel}")
                 files[rel] = data_sz
                 f_off = f_sib
 
@@ -324,15 +332,18 @@ def verify_cia_exheader(cia_path: Path) -> None:
     romfs = ncch[romfs_off_m * 0x200 : (romfs_off_m + romfs_sz_m) * 0x200]
     romfs_files = _parse_romfs_files(romfs)
 
-    for req_file in ("script.zbin", "font/font.bin", "intro_subs.zsub", "strings_en.zstr", "strings_zh.zstr", "tex_info.bin"):
+    for req_file in ("script.zbin", "font/font.bin", "intro_subs.zsub", "vid/intro.zvid", "snd/intro_vid.wav",
+                     "snd/voice_poem1clean_mp3.wav", "snd/voice_poem2clean_mp3.wav", "strings_en.zstr", "strings_zh.zstr", "tex_info.bin"):
         if romfs_files.get(req_file, 0) <= 0:
             raise RuntimeError(f"[CIA-WIN ROMFS FAIL] Missing or empty '{req_file}' inside CIA RomFS")
 
     snd_wavs = {k: v for k, v in romfs_files.items() if k.startswith("snd/") and k.endswith(".wav")}
     zero_snd = [k for k, v in snd_wavs.items() if v <= 0]
-    if len(snd_wavs) < 81 or zero_snd:
+    if not 0 < romfs_files["intro_subs.zsub"] < 4096:
+        raise RuntimeError("Invalid opening subtitle size")
+    if len(snd_wavs) < 82 or zero_snd:
         raise RuntimeError(
-            f"[CIA-WIN ROMFS FAIL] snd/*.wav count={len(snd_wavs)} (require >=81), zero_sized={zero_snd}"
+            f"[CIA-WIN ROMFS FAIL] snd/*.wav count={len(snd_wavs)} (require >=82), zero_sized={zero_snd}"
         )
 
     tex_files = {k: v for k, v in romfs_files.items() if k.startswith("tex/") and k.endswith(".t3x")}
@@ -342,7 +353,7 @@ def verify_cia_exheader(cia_path: Path) -> None:
             f"[CIA-WIN ROMFS FAIL] tex/*.t3x count={len(tex_files)} (require >=500), zero_sized={len(zero_tex)}"
         )
 
-    # Gate 1 v2.2 additions: font atlas pages <= 6 (full CJK in wide 12/14/16px) and 100.00% ZH coverage
+    # Gate 1 v2.2 additions: font atlas pages <= 6 (full CJK in wide 12/14px) and 100.00% ZH coverage
     font_bin = ROOT / "baked_romfs" / "font" / "font.bin"
     if font_bin.exists():
         fb = font_bin.read_bytes()
@@ -364,7 +375,7 @@ def verify_cia_exheader(cia_path: Path) -> None:
 
     print(
         f"[CIA-WIN GATE1 OK] RomFS verified: total_files={len(romfs_files)}, "
-        f"snd_wavs={len(snd_wavs)}/81, tex_t3x={len(tex_files)}, "
+        f"snd_wavs={len(snd_wavs)}, tex_t3x={len(tex_files)}, "
         f"script.zbin={romfs_files['script.zbin']}B, font.bin={romfs_files['font/font.bin']}B"
     )
 

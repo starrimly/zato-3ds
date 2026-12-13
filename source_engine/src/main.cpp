@@ -174,7 +174,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
     zato::ScriptVM     vm;
     zato::UiText       ui_text;
     zato::UiState      ui;
-    zato::SlotInfo     slots[13];
+    zato::SlotInfo     slots[zato::ScriptVM::kAuto + 1];
     zato::VideoPlayer  video_player;
     g_video_ptr = &video_player;
 
@@ -182,7 +182,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
     if (!ui_ok) {
         logBootStep("UiText load FAILED (ui_text)");
     }
-    for (int i = 0; i < 13; ++i) slots[i].exists = false;
+    for (int i = 0; i <= zato::ScriptVM::kAuto; ++i) slots[i].exists = false;
 
     if (!audio.init()) {
         logBootStep("audio.init FAILED (no NDSP/CSND)");
@@ -233,7 +233,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
     st.audio_underruns = audio.getUnderrunCount();
     renderer.applyConfig(st);
     ui.has_save = vm.hasAnySave();
-    for (int i = 0; i < 13; ++i) slots[i] = vm.slotInfo(i);
+    for (int i = 0; i <= zato::ScriptVM::kAuto; ++i) slots[i] = vm.slotInfo(i);
 
     zato::AppMode movie_return_mode = zato::AppMode::Title;
     uint32_t movie_return_bgm = zato::kNoTex;
@@ -307,6 +307,14 @@ int main(int /*argc*/, char* /*argv*/[]) {
         if (cp.dx < -0x30) pad_now |= KEY_DLEFT;
         if (cp.dy >  0x30) pad_now |= KEY_DUP;
         if (cp.dy < -0x30) pad_now |= KEY_DDOWN;
+        if (ui.mode == zato::AppMode::Gallery && ui.zoom > 1) {
+            const float mx = 208*ui.zoom - 204, my = 120*(ui.zoom-1);
+            if (pad_now & (KEY_DLEFT | KEY_DRIGHT))
+                ui.pan_x = std::clamp(ui.pan_x - cp.dx*dt, -mx, mx);
+            if (pad_now & (KEY_DUP | KEY_DDOWN))
+                ui.pan_y = std::clamp(ui.pan_y + cp.dy*dt, -my, my);
+            pad_now = 0;
+        }
         const u32 cp_down = pad_now & ~pad_dir;
         const bool in_story = (ui.mode == zato::AppMode::Game && !st.show_menu && !st.show_backlog);
         if (pad_now != pad_dir) {
@@ -321,7 +329,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
             if (pad_repeat <= 0.0f) {
                 if (!in_story) kDown |= pad_now;
                 else           kDown |= (pad_now & (KEY_DUP | KEY_DDOWN));
-                pad_repeat = 0.10f;
+                pad_repeat = st.show_backlog ? .22f - .001f*std::min(160, std::abs(int(cp.dy))) : .10f;
             }
         }
         const u32 nav_right_down = (kDown | cp_down) & KEY_DRIGHT;
@@ -363,6 +371,19 @@ int main(int /*argc*/, char* /*argv*/[]) {
         if (st.cinema && (ui.mode == zato::AppMode::Title || ui.mode == zato::AppMode::Gallery || st.show_menu)) {
             if ((kDown & (KEY_A | KEY_B | KEY_START)) || touch_act != zato::TA_NONE) audio.playSound(confirm, .35f);
             else if (kDown & (KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT)) audio.playSound(button, .35f);
+        }
+        const bool load_screen =
+            (ui.mode == zato::AppMode::Title && ui.title_overlay == zato::TitleOverlay::Load) ||
+            (ui.mode == zato::AppMode::Game && st.show_menu && st.menu_tab == zato::MenuTab::LOAD);
+        if (load_screen && !ui.confirm_kind && ((kDown & KEY_X) || touch_act == zato::TA_LOAD_AUTO)) {
+            if (vm.loadSlot(zato::ScriptVM::kAuto)) {
+                ui.title_overlay = zato::TitleOverlay::None;
+                st.show_menu = st.show_backlog = false;
+                ui.mode = zato::AppMode::Game;
+                vm.showToast(ui_text.get(UI_TOAST_LOADED, st.lang_mode));
+            } else vm.showToast(ui_text.get(UI_TOAST_EMPTY, st.lang_mode));
+            kDown = 0;
+            touch_act = zato::TA_NONE;
         }
         switch (ui.mode) {
         case zato::AppMode::Splash: {
@@ -511,11 +532,11 @@ int main(int /*argc*/, char* /*argv*/[]) {
                     break;
                 case 1: // Continue: newest valid slot by timestamp, else fresh start
                     vm.refreshSlotStatus();
-                    for (int i = 0; i < 13; ++i) slots[i] = vm.slotInfo(i);
+                    for (int i = 0; i <= zato::ScriptVM::kAuto; ++i) slots[i] = vm.slotInfo(i);
                     {
                         int best = -1;
                         uint64_t best_ts = 0;
-                        for (int i = 0; i < 13; ++i) {
+                        for (int i = 0; i <= zato::ScriptVM::kAuto; ++i) {
                             if (slots[i].exists && slots[i].timestamp >= best_ts) {
                                 best_ts = slots[i].timestamp;
                                 best = i;
@@ -531,11 +552,13 @@ int main(int /*argc*/, char* /*argv*/[]) {
                     break;
                 case 2: // Load -> stay in Title with TitleLoadOverlay (never leak into Game)
                     vm.refreshSlotStatus();
-                    for (int i = 0; i < 13; ++i) slots[i] = vm.slotInfo(i);
+                    for (int i = 0; i <= zato::ScriptVM::kAuto; ++i) slots[i] = vm.slotInfo(i);
                     st.menu_cursor = 0;
                     ui.title_overlay = zato::TitleOverlay::Load;
                     break;
                 case 3: // Gallery
+                    ui.zoom = 1;
+                    ui.pan_x = ui.pan_y = 0;
                     ui.gallery_cursor = 0;
                     ui.gallery_scroll = 0;
                     ui.mode = zato::AppMode::Gallery;
@@ -558,6 +581,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
         }
 
         case zato::AppMode::Gallery: {
+            const int before = ui.gallery_cursor;
             int n = vm.galleryCount();
             if (n > 0) {
                 if (kDown & KEY_DLEFT)  ui.gallery_cursor = (ui.gallery_cursor + n - 1) % n;
@@ -573,13 +597,15 @@ int main(int /*argc*/, char* /*argv*/[]) {
                     int idx = ui.gallery_scroll + cell;
                     if (cell < 9 && idx >= 0 && idx < n) ui.gallery_cursor = idx;
                 }
-                if ((touch_act == zato::TA_GALLERY_OPEN) || (kDown & KEY_A)) {
-                    vm.markSeen(vm.galleryTexAt(ui.gallery_cursor));
-                    vm.saveProgress();
-                }
             }
-            // Keep scroll, selection and the top-screen preview locked together.
             syncGallerySelection(ui, vm);
+            if (before != ui.gallery_cursor) {
+                ui.zoom = 1;
+                ui.pan_x = ui.pan_y = 0;
+            } else if (!ui.gallery_locked && (touch_act == zato::TA_GALLERY_OPEN || (kDown & KEY_A))) {
+                ui.zoom = ui.zoom >= 2 ? 1 : ui.zoom + .5f;
+                ui.pan_x = ui.pan_y = 0;
+            }
             if ((kDown & KEY_B) || touch_act == zato::TA_GALLERY_BACK) {
                 ui.mode = zato::AppMode::Title;
                 ui.has_save = vm.hasAnySave();
@@ -825,7 +851,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
                     vm.advance();
                 } else if ((kDown & KEY_START) || touch_act == zato::TA_MENU) {
                     vm.refreshSlotStatus();
-                    for (int i = 0; i < 13; ++i) slots[i] = vm.slotInfo(i);
+                    for (int i = 0; i <= zato::ScriptVM::kAuto; ++i) slots[i] = vm.slotInfo(i);
                     st.show_menu = true;
                     st.show_backlog = false;
                     st.menu_cursor = 0;
@@ -886,6 +912,8 @@ int main(int /*argc*/, char* /*argv*/[]) {
                     else                             vm.advance(false);
                 }
 
+                // Horizontal stick drift while browsing the log must not move the VM.
+                if (st.show_backlog || st.show_menu) break;
                 // Instant step + smooth fast-forward (Right) and rollback (Left),
                 // active across dialogue, transitions, hard pauses, and cutscenes.
                 if (nav_right_down) {
@@ -942,7 +970,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
                     back_step = 0.0f;
                 }
 
-                // OP_MOVIE: no bundled movie asset; consume the wait and keep going.
+                // The opening runs via the title sequence, not a second time in the script.
                 if (vm.pendingMovieId() != zato::kNoTex) {
                     vm.clearPendingMovie();
                     vm.advance();
@@ -980,6 +1008,8 @@ int main(int /*argc*/, char* /*argv*/[]) {
             prev_chars = chars;
         }
         audio.update();
+        st.progress = float(vm.pc()) / std::max<uint32_t>(1, vm.instructionCount());
+        st.tape = audio.trackName(audio.currentMusic());
         renderer.updateParticles(dt, st.snow_mask);
 
         // A mode/menu/overlay switch invalidates the previous frame's touch regions.

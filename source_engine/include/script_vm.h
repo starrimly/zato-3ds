@@ -90,6 +90,7 @@ public:
     void setSaveRoot(const std::string& root) { save_root_ = root; }
     const std::string& saveRoot() const { return save_root_; }
 
+    static constexpr int kAuto = 13; // 0 = quick, 1..12 = original manual slots
     bool saveSlot(int slot);
     bool loadSlot(int slot);
     bool deleteSlot(int slot);
@@ -159,6 +160,7 @@ private:
     std::vector<uint8_t> seen_;
     uint32_t max_pc_ = 0;
 
+    bool chapter_save_pending_ = false;
     AudioEngine* audio_    = nullptr;
     Renderer*    renderer_ = nullptr;
     std::string  save_root_ = "sdmc:/3ds/zato-3ds";

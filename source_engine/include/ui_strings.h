@@ -138,6 +138,8 @@ enum UiStr : int {
     UI_FILM = 132,
     UI_ON = 133,
     UI_OFF = 134,
-    UI_COUNT = 135
+    UI_AUTO_LOAD = 135,
+    UI_LOAD_KEYS = 136,
+    UI_COUNT = 137
 };
 } // namespace zato

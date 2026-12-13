@@ -47,7 +47,8 @@ rm -rf /work/dist/romfs/tex /work/dist/romfs/snd /work/dist/romfs/thumb /work/di
 ln -s /work/baked_romfs/tex /work/dist/romfs/tex
 ln -s /work/baked_romfs/thumb /work/dist/romfs/thumb
 if [ -d /work/baked_romfs/snd ]; then
-    ln -s /work/baked_romfs/snd /work/dist/romfs/snd
+    mkdir -p /work/dist/romfs/snd
+    cp -f /work/baked_romfs/snd/*.wav /work/dist/romfs/snd/
 fi
 if [ -d /work/baked_romfs/vid ]; then
     ln -s /work/baked_romfs/vid /work/dist/romfs/vid

@@ -249,6 +249,7 @@ bool loadManifest(std::vector<std::string>& out, const char* path) {
 }
 
 std::string slotPath(const std::string& save_root, int slot) {
+    if (slot == ScriptVM::kAuto) return save_root + "/save_auto.dat";
     char path[256];
     snprintf(path, sizeof(path), "%s/saves/slot%02d.sav", save_root.c_str(), slot);
     return path;
@@ -338,6 +339,7 @@ bool ScriptVM::loadSettings() {
         state_.keyclick = sf.pad & 2;
         state_.vignette = !(sf.pad & 4);
         state_.focus = !(sf.pad & 8);
+        state_.cleared = sf.pad & 16;
         state_.music_vol = clampf(sf.music_vol, 0.0f, 1.0f, 0.85f);
         state_.sound_vol = clampf(sf.sound_vol, 0.0f, 1.0f, 1.00f);
         state_.auto_delay = clampf(sf.auto_delay, 0.2f, 5.0f, 2.2f);
@@ -383,7 +385,7 @@ bool ScriptVM::saveSettings() const {
     sf.bottom_style = std::min<uint8_t>(state_.bottom_style, 1);
     sf.font_size = std::min<uint8_t>(state_.font_size, 1);
     sf.depth_level = std::min<uint8_t>(state_.depth_level, 2);
-    sf.pad = (!state_.cinema) | (state_.keyclick << 1) | (!state_.vignette << 2) | (!state_.focus << 3);
+    sf.pad = (!state_.cinema) | (state_.keyclick << 1) | (!state_.vignette << 2) | (!state_.focus << 3) | (state_.cleared << 4);
     sf.text_speed = std::min<uint8_t>(state_.text_speed, 3);
     sf.music_vol = std::clamp(state_.music_vol, 0.0f, 1.0f);
     sf.sound_vol = std::clamp(state_.sound_vol, 0.0f, 1.0f);
@@ -541,6 +543,13 @@ void ScriptVM::shutdown() {
 }
 
 void ScriptVM::restart() {
+    if (state_.poem && audio_) audio_->stopSound(0);
+    state_.poem = 0;
+    state_.jammed = false;
+    state_.date_str = kNoTex;
+    state_.page = 0;
+    state_.pages = 1;
+    chapter_save_pending_ = false;
     state_.cur.clear();
     state_.prev.clear();
     state_.trans = TransType::None;
@@ -919,11 +928,18 @@ void ScriptVM::executeUntilWait() {
         switch (ins.op) {
             case OpCode::LABEL:
                 for (size_t c = 0; c < chapter_pcs_.size(); ++c)
-                    if (pc_ - 1 == chapter_pcs_[c]) state_.current_chapter = chapter_names_[c];
+                    if (pc_ - 1 == chapter_pcs_[c]) {
+                        state_.current_chapter = chapter_names_[c];
+                        chapter_save_pending_ = c != 0;
+                    }
                 break;
 
             case OpCode::SAY: {
                 handleSay(ins, pc_ - 1, false);
+                if (chapter_save_pending_) {
+                    chapter_save_pending_ = false;
+                    if (!saveSlot(kAuto)) logLine("[save] chapter save failed");
+                }
                 waiting_for_input_ = true;
                 state_.waiting = true;
                 snapshot_taken_ = false;
@@ -984,6 +1000,10 @@ void ScriptVM::executeUntilWait() {
             case OpCode::SHOW: {
                 snapshotScene();
                 if (ins.flags & 1) {
+                    const auto& caption = en_lines_.get(ins.arg1);
+                    if (caption.find("[JAMMED SIGNAL") == 0)
+                        state_.jammed = caption.find(": END") == std::string::npos;
+                    if (state_.poem) state_.poem_text = ins.arg1;
                     layerShow(ins.arg2, kNoTex, LayerKind::Text, 0, kNoTex, ins.arg1);
                 } else if (ins.flags & 2) {
                     LayerKind kind = (ins.flags & 8) ? LayerKind::Sprite : LayerKind::Full;
@@ -1033,10 +1053,19 @@ void ScriptVM::executeUntilWait() {
                 break;
 
             case OpCode::PLAY_SOUND:
-                if (audio_ && ins.arg1 != kNoTex) audio_->playSound(ins.arg1);
+                if (ins.arg1 < snd_manifest_.size()) {
+                    const auto& name = snd_manifest_[ins.arg1];
+                    if (name.find("voice_poem") != std::string::npos) {
+                        state_.poem = name.find("poem1") != std::string::npos ? 1 : 2;
+                        state_.poem_seconds = 0;
+                        state_.poem_text = kNoTex;
+                    }
+                    if (audio_) audio_->playSound(ins.arg1);
+                }
                 break;
 
             case OpCode::STOP_SOUND:
+                state_.poem = 0;
                 if (audio_) audio_->stopSound(ins.arg1);
                 break;
 
@@ -1108,6 +1137,10 @@ void ScriptVM::executeUntilWait() {
 
             case OpCode::END_GAME:
                 ended_ = true;
+                if (!state_.cleared) {
+                    state_.cleared = true;
+                    if (!saveSettings()) logLine("[settings] clear flag write failed");
+                }
                 pending_movie_id_ = kNoTex;
                 waiting_for_input_ = true;
                 state_.waiting = true;
@@ -1183,6 +1216,7 @@ void ScriptVM::finishReveal() {
 }
 
 void ScriptVM::update(float dt) {
+    if (state_.poem) state_.poem_seconds += dt;
     // Independent EN/ZH typewriter tracks, driven by inline {cps}/{w} events.
     if (!state_.reveal_done && waiting_for_input_) {
         const size_t total_en = utf8CharCount(state_.text_en);
@@ -1261,6 +1295,13 @@ void ScriptVM::jumpToChapter(uint32_t chapter_idx) {
     if (chapter_idx >= chapter_pcs_.size()) return;
     pc_ = chapter_pcs_[chapter_idx];
     state_.current_chapter = chapter_names_[chapter_idx];
+    if (state_.poem && audio_) audio_->stopSound(0);
+    state_.poem = 0;
+    state_.jammed = false;
+    state_.date_str = kNoTex;
+    state_.page = 0;
+    state_.pages = 1;
+    chapter_save_pending_ = false;
     state_.cur.clear();
     state_.prev.clear();
     state_.nvl_lines.clear();
@@ -1288,7 +1329,7 @@ void ScriptVM::jumpToChapter(uint32_t chapter_idx) {
 // saves
 // ---------------------------------------------------------------------------
 void ScriptVM::refreshSlotStatus() {
-    for (int s = 0; s <= 12; ++s) {
+    for (int s = 0; s <= kAuto; ++s) {
         std::vector<uint8_t> buf;
         if (!readWholeFile(slotPath(save_root_, s), buf)) {
             state_.slot_exists[s] = false;
@@ -1312,6 +1353,14 @@ SlotInfo ScriptVM::slotInfo(int slot) const {
         hdr.preview[sizeof(hdr.preview) - 1] = 0;
         info.preview = hdr.preview;
         info.timestamp = hdr.timestamp;
+        for (size_t c = 0; c < chapter_pcs_.size(); ++c)
+            if (hdr.pc >= chapter_pcs_[c]) info.chapter = c + 1;
+        for (size_t i = 0; i < lc; ++i) {
+            const auto* layer = buf.data() + sizeof(hdr) + i*kLayerRecordBytes;
+            uint32_t tex;
+            memcpy(&tex, layer + 4, sizeof(tex));
+            if (layer[16] == uint8_t(LayerKind::Full) && tex < tex_manifest_.size()) info.tex_id = tex;
+        }
     } else if (v == SaveValidation::Corrupted) {
         info.corrupted = true;
     }
@@ -1319,7 +1368,7 @@ SlotInfo ScriptVM::slotInfo(int slot) const {
 }
 
 bool ScriptVM::hasAnySave() const {
-    for (int s = 0; s <= 12; ++s) {
+    for (int s = 0; s <= kAuto; ++s) {
         if (state_.slot_exists[s]) return true;
     }
     return false;
@@ -1364,7 +1413,7 @@ bool ScriptVM::saveSlot(int slot) {
     memcpy(data.data() + data.size() - sizeof(uint32_t), &crc, sizeof(crc));
     if (!commitSaveFile(path, data)) return false;
 
-    if (slot >= 0 && slot <= 12) state_.slot_exists[slot] = true;
+    if (slot >= 0 && slot <= kAuto) state_.slot_exists[slot] = true;
     saveProgress();
     return true;
 }
@@ -1376,6 +1425,13 @@ bool ScriptVM::loadSlot(int slot) {
     size_t layer_count = 0;
     if (validateSaveBuffer(buf, hdr, layer_count) != SaveValidation::Valid) return false;
 
+    if (hdr.pc >= code_.size()) return false;
+    if (state_.poem && audio_) audio_->stopSound(0);
+    state_.poem = 0;
+    state_.jammed = false;
+    chapter_save_pending_ = false;
+    if (audio_ && hdr.bgm_id == kNoTex) audio_->stopMusic(0);
+    state_.current_bgm_name.clear();
     // Validation (including the v3 CRC32) is complete: only now replace the scene.
     state_.cur.clear();
     size_t off = sizeof(hdr);
@@ -1411,7 +1467,7 @@ bool ScriptVM::loadSlot(int slot) {
     state_.window_visible = hdr.window_visible != 0;
     state_.window_alpha = state_.window_visible ? 1.0f : 0.0f;
     state_.date_visible = (hdr.date_visible != 0) && (hdr.date_str < en_lines_.size());
-    state_.date_str = (hdr.date_str < en_lines_.size()) ? hdr.date_str : 0;
+    state_.date_str = (hdr.date_str < 7) ? hdr.date_str : kNoTex;
     state_.nvl_lines.clear();
     rollback_stack_.clear();
     state_.text_en.clear();
@@ -1424,7 +1480,10 @@ bool ScriptVM::loadSlot(int slot) {
     state_.hard_pause_skip_hint = false;
     snapshot_taken_ = false;
     ended_ = false;
-    if (audio_ && hdr.bgm_id != kNoTex) {
+    if (audio_ && hdr.bgm_id == kNoTex) {
+        audio_->stopMusic(0);
+        state_.current_bgm_name.clear();
+    } else if (audio_) {
         if (audio_->playMusic(hdr.bgm_id, 400, true)) {
             state_.current_bgm_name = audio_->trackName(hdr.bgm_id);
         } else {
@@ -1520,6 +1579,12 @@ void ScriptVM::applyRollbackSnapshot(const RollbackSnapshot& snap) {
     state_.date_visible = snap.date_visible;
     state_.date_str = snap.date_str;
     state_.current_chapter = snap.current_chapter;
+    state_.page = 0;
+    state_.pages = 1;
+    if (state_.poem && audio_) audio_->stopSound(0);
+    state_.poem = 0;
+    state_.jammed = false;
+    chapter_save_pending_ = false;
     state_.speaker_en = snap.speaker_en;
     state_.speaker_zh = snap.speaker_zh;
     state_.text_en = snap.text_en;

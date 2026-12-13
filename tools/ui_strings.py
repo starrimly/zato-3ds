@@ -74,7 +74,7 @@ UI_STRINGS = [
     ("hint_backlog", "D-Pad:Scroll  A:Jump  B:Close", "十字键:滚动  A:跳回  B:关闭"),
     ("gallery_title", "CG ALBUM", "CG 画廊"),
     ("gallery_locked", "[IMAGE LOCKED]", "[图片未解锁]"),
-    ("hint_gallery", "D-Pad:Select   A:View   B:Back", "十字键：选择   A：查看   B：返回"),
+    ("hint_gallery", "A:Zoom   Pad:Pan   B:Back", "A 缩放   摇杆平移   B 返回"),
     ("credits_title", "CREDITS", "制作人员"),
     ("hint_credits", "A:Next   B:Back", "A：下一页   B：返回"),
     ("the_end", "THE END", "完"),
@@ -157,6 +157,8 @@ UI_STRINGS = [
     ("film", "Cinema", "电影增强"),
     ("on", "On", "开"),
     ("off", "Off", "关"),
+    ("auto_load", "[X] Auto", "[X] 自动档"),
+    ("load_keys", "A Load   Y Delete", "A 读档   Y 删除"),
 ]
 
 UI_INDEX = {k: i for i, (k, _en, _zh) in enumerate(UI_STRINGS)}
