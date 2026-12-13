@@ -27,6 +27,7 @@ GLOSSARY = {
     "Vorkuta-5": "沃尔库塔-5",
     "Asya": "阿莎雅",
     "Grachevskaya": "格拉切夫斯卡娅",
+    "Grachevsky": "格拉切夫斯基",
     "Garin": "加林",
     "Ira": "伊拉",
     "Marina": "玛丽娜",
@@ -240,9 +241,16 @@ def cmd_fix_tags() -> None:
     )
 
 
-def language_errors(key, value):
+# Check complete source names too, so an unknown transliteration cannot slip
+# through a list of known spelling errors. Do not expand interrupted names.
+NAME_RE = re.compile(r"\b(?:" + "|".join(re.escape(n) for n in GLOSSARY if n != "Z.A.T.O.") + r")\b", re.I)
+NAME_ZH = {name.lower(): zh for name, zh in GLOSSARY.items()}
+
+
+def language_errors(key, value, source=""):
     plain = re.sub(r"\{[^}]*\}", "", value)
-    if re.search("阿西娅|阿莎(?!雅)|阿夏|格拉[乔契]夫斯卡娅|加琳|瓦迪姆|艾拉|玛琳娜|马丽娜|托莎|沃库塔", plain):
+    if (any(NAME_ZH[m.group().lower()] not in plain for m in NAME_RE.finditer(source)) or
+            re.search("阿西娅|阿莎(?!雅)|阿夏|格拉[乔契]夫|格拉切夫斯卡雅|加琳|瓦迪姆|艾拉|玛琳娜|马丽娜|托莎|沃库塔", plain)):
         yield "names"
     if re.search("派出所|玛丽arna", plain):
         yield "typo"
@@ -304,7 +312,7 @@ def cmd_validate() -> None:
             nw_mismatch.append((key, value))
 
     errors = [(k, reason) for k, v in zh.items() if isinstance(v, str)
-              for reason in language_errors(k, v)]
+              for reason in language_errors(k, v, en_by_id.get(k, {}).get("en", ""))]
     for k, reason in errors[:30]:
         print(k, reason, zh[k])
     print("[ZH CHECK]", {name: sum(r == name for _, r in errors)

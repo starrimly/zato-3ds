@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Package dist/zato-3ds.cia on Windows using native makerom.exe with Gate 1 verification."""
+import hashlib
+import json
 import os
 import shutil
 import stat
@@ -382,6 +384,11 @@ def verify_cia_exheader(cia_path: Path) -> None:
 
 def main() -> None:
     subprocess.run([sys.executable, str(ROOT / "tools/translate_zh.py"), "--validate"], check=True)
+    baked = ROOT / "baked_romfs"
+    report = json.loads((baked / "_compile_report.json").read_text(encoding="utf-8"))
+    for key, path in (("zh_source", ROOT / "translations/zh_cn.json"), ("zh_table", baked / "strings_zh.zstr")):
+        if hashlib.sha256(path.read_bytes()).hexdigest() != report.get(key + "_sha256"):
+            raise RuntimeError(f"Stale {key}. Rerun script_compiler.py and font_baker.py before packaging.")
     makerom = ensure_makerom_win()
     dist = ROOT / "dist"
     icon_smdh = dist / "icon.smdh"
@@ -427,7 +434,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    import hashlib
     # Isolate the complete audit (including child process errors) in one log.
     if "--audit-child" in sys.argv:
         main()

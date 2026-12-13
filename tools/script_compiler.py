@@ -19,6 +19,7 @@ Output (baked_romfs/)
   _compile_report.json
 and source_engine/include/ui_strings.h (generated enum).
 """
+import hashlib
 import json
 import re
 import struct
@@ -447,7 +448,8 @@ def main() -> None:
     en_list = json.loads((trans_dir / "en.json").read_text(encoding="utf-8"))
     en_by_id = {item["id"]: item["en"] for item in en_list}
     zh_path = trans_dir / "zh_cn.json"
-    zh_by_id = json.loads(zh_path.read_text(encoding="utf-8")) if zh_path.exists() else {}
+    zh_bytes = zh_path.read_bytes() if zh_path.exists() else b"{}"
+    zh_by_id = json.loads(zh_bytes)
 
     track = json.loads((ROOT / "assets_native/intro_subs.json").read_text(encoding="utf-8"))
     binary = bytearray(b"ZSUB")
@@ -949,6 +951,8 @@ def main() -> None:
     ui_strings.generate_header(ROOT / "source_engine" / "include" / "ui_strings.h")
 
     report = {
+        "zh_source_sha256": hashlib.sha256(zh_bytes).hexdigest(),
+        "zh_table_sha256": hashlib.sha256((out_dir / "strings_zh.zstr").read_bytes()).hexdigest(),
         "zbin_version": 2,
         "instructions": len(instructions),
         "zbin_bytes": len(zbin),

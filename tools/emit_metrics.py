@@ -81,6 +81,8 @@ def main() -> None:
             "total_lines": cpp_lines + py_lines,
         },
         "script": {
+            "zh_source_sha256": rep["zh_source_sha256"],
+            "zh_table_sha256": rep["zh_table_sha256"],
             "zbin_version": rep.get("zbin_version"),
             "instructions": rep.get("instructions"),
             "zbin_bytes": (ROOT / "baked_romfs" / "script.zbin").stat().st_size,
