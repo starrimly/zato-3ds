@@ -72,7 +72,7 @@ bool FontAtlas::load(const char* bin_path, const char* atlas_fmt) {
     if (fread(magic, 1, 4, f) != 4 || memcmp(magic, "ZFNT", 4) != 0 ||
         fread(&ver, 4, 1, f) != 1 || fread(&pages, 4, 1, f) != 1 ||
         fread(&n_sizes, 4, 1, f) != 1 || fread(&n_glyphs, 4, 1, f) != 1 || ver != 1 ||
-        pages == 0 || pages > 16 || n_sizes == 0 || n_sizes > 32 || n_glyphs > 200000) {
+        pages == 0 || pages > 16 || n_sizes == 0 || n_sizes > 32 || !n_glyphs || n_glyphs > 200000) {
         logLine("[font] invalid ZFNT header (ver=%u pages=%u sizes=%u glyphs=%u)",
                 ver, pages, n_sizes, n_glyphs);
         fclose(f);
@@ -112,6 +112,7 @@ bool FontAtlas::load(const char* bin_path, const char* atlas_fmt) {
         }
         sheets_.push_back(sheet);
         C2D_Image img = C2D_SpriteSheetGetImage(sheet, 0);
+        if (!img.tex || !img.subtex || !img.subtex->width || !img.subtex->height) return false;
         page_tex_.push_back(img.tex);
         page_base_.push_back(*img.subtex);
         page_w_.push_back(static_cast<float>(img.subtex->width));

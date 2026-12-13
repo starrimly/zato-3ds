@@ -49,32 +49,6 @@ bool readWholeFile(const std::string& path, std::vector<uint8_t>& out) {
     return ok;
 }
 
-bool writeFileAtomic(const std::string& path, const std::vector<uint8_t>& data) {
-    std::string tmp = path + ".tmp";
-    FILE* f = fopen(tmp.c_str(), "wb");
-    if (!f) return false;
-    bool ok = data.empty() || fwrite(data.data(), 1, data.size(), f) == data.size();
-    if (ok && fflush(f) != 0) ok = false;
-    if (fclose(f) != 0) ok = false;
-    if (!ok) { remove(tmp.c_str()); return false; }
-    // Keep a rollback copy of a previously valid file, then rename over it.
-    std::string bak = path + ".bak";
-    bool had_old = false;
-    FILE* probe = fopen(path.c_str(), "rb");
-    if (probe) { fclose(probe); had_old = true; }
-    if (had_old) {
-        remove(bak.c_str());
-        if (rename(path.c_str(), bak.c_str()) != 0) had_old = false;
-    }
-    if (rename(tmp.c_str(), path.c_str()) != 0) {
-        remove(tmp.c_str());
-        if (had_old) rename(bak.c_str(), path.c_str());
-        return false;
-    }
-    if (had_old) remove(bak.c_str());
-    return true;
-}
-
 struct SettingsFileV1 {
     uint32_t magic;      // 'ZSET' = 0x5445535A
     uint32_t version;    // 1
@@ -117,17 +91,6 @@ bool startsWithPunct(const std::string& s) {
     if (s.empty()) return true;
     static const char* kPunct = ".,!?;:'\"-";
     return std::strchr(kPunct, s.front()) != nullptr;
-}
-
-// Smart extend separator: EN gets a single space only when needed; ZH never
-// receives an inserted ASCII space. F_SAY_NEWLINE forces "\n" for both.
-void appendSegment(std::string& dst, const std::string& add, bool newline, bool chinese) {
-    if (newline) {
-        dst += '\n';
-    } else if (!chinese && !dst.empty() && !endsWithSpace(dst) && !startsWithPunct(add)) {
-        dst += ' ';
-    }
-    dst += add;
 }
 
 // Advance one language track independently: reveal chars at cps, honour {w}
@@ -436,6 +399,8 @@ bool ScriptVM::init(const char* romfs_prefix, AudioEngine* audio, Renderer* rend
     zh_lines_.loadFromFile((p + "/strings_zh.zstr").c_str());
     speakers_en_.loadFromFile((p + "/speakers_en.zstr").c_str());
     speakers_zh_.loadFromFile((p + "/speakers_zh.zstr").c_str());
+    if (!en_lines_.size() || en_lines_.size() != zh_lines_.size() ||
+        !speakers_en_.size() || speakers_en_.size() != speakers_zh_.size()) return false;
     loadManifest(tex_manifest_, (p + "/tex_manifest.zstr").c_str());
     loadManifest(snd_manifest_, (p + "/snd_manifest.zstr").c_str());
     loadManifest(thumb_manifest_, (p + "/thumb_manifest.zstr").c_str());
@@ -446,11 +411,12 @@ bool ScriptVM::init(const char* romfs_prefix, AudioEngine* audio, Renderer* rend
             char magic[4];
             uint32_t count = 0;
             if (fread(magic, 1, 4, f) == 4 && memcmp(magic, "ZTEX", 4) == 0 && fread(&count, 4, 1, f) == 1) {
+                if (count != tex_manifest_.size()) { fclose(f); return false; }
                 tex_info_.resize(count);
                 for (uint32_t i = 0; i < count; ++i) {
                     uint8_t rec[4];
                     if (fread(rec, 1, 4, f) != 4) break;
-                    tex_info_[i] = rec[0] | (static_cast<uint32_t>(rec[1]) << 8);
+                    tex_info_[i] = rec[0] | (static_cast<uint32_t>(rec[1]) << 8) | (uint32_t(rec[2]) << 16);
                 }
             }
             fclose(f);
@@ -528,8 +494,7 @@ bool ScriptVM::init(const char* romfs_prefix, AudioEngine* audio, Renderer* rend
     for (uint32_t i = 0; i < n_inst; ++i) {
         uint8_t rec[12];
         if (!zread(rec, 12)) {
-            code_.resize(i);
-            break;
+            return false;
         }
         ScriptInstruction& ins = code_[i];
         ins.op = static_cast<OpCode>(rec[0]);
@@ -537,6 +502,7 @@ bool ScriptVM::init(const char* romfs_prefix, AudioEngine* audio, Renderer* rend
         memcpy(&ins.arg0, rec + 2, 2);
         memcpy(&ins.arg1, rec + 4, 4);
         memcpy(&ins.arg2, rec + 8, 4);
+        if (ins.op == OpCode::SAY && (ins.arg1 >= en_lines_.size() || ins.arg0 >= speakers_en_.size())) return false;
     }
 
     gallery_.thumb_paths = thumb_manifest_;
@@ -653,6 +619,7 @@ void ScriptVM::startTransition(TransType t, float dur, bool horizontal) {
 void ScriptVM::layerShow(uint32_t tag, uint32_t tex, LayerKind kind, uint8_t pos, uint32_t anim, uint32_t str) {
     for (auto& l : state_.cur.layers) {
         if (l.tag == tag) {
+            l.actor = actorFor(tex);
             l.tex = tex;
             l.kind = kind;
             l.pos = pos;
@@ -670,6 +637,7 @@ void ScriptVM::layerShow(uint32_t tag, uint32_t tex, LayerKind kind, uint8_t pos
     l.pos = pos;
     l.anim = anim;
     l.str = str;
+    l.actor = actorFor(l.tex);
     state_.cur.layers.push_back(l);
 }
 
@@ -830,6 +798,7 @@ void ScriptVM::handleSay(const ScriptInstruction& ins, uint32_t pc_index, bool s
     // automatically show NVL mode, while any ADV / centered character automatically
     // exits NVL mode so normal dialogue can never get trapped without a textbox.
     const bool is_nvl = (ins.flags & kSayFlagNvl) != 0;
+    if (!is_nvl) state_.window_visible = true; // window hide only lasts until the next SAY
     if (is_nvl) {
         state_.nvl_visible = true;
     } else if (state_.nvl_visible) {
@@ -943,6 +912,8 @@ void ScriptVM::executeUntilWait() {
         if (pc_ > max_pc_) max_pc_ = pc_;
         switch (ins.op) {
             case OpCode::LABEL:
+                for (size_t c = 0; c < chapter_pcs_.size(); ++c)
+                    if (pc_ - 1 == chapter_pcs_[c]) state_.current_chapter = chapter_names_[c];
                 break;
 
             case OpCode::SAY: {
@@ -1182,8 +1153,7 @@ void ScriptVM::advance(bool force_skip) {
 
 bool ScriptVM::skipTransition() {
     if (state_.trans == TransType::None) return false;
-    state_.trans_t = state_.trans_dur;
-    state_.trans = TransType::None;
+    advance(); // also resume the script after a blocking WITH
     return true;
 }
 
@@ -1410,10 +1380,13 @@ bool ScriptVM::loadSlot(int slot) {
         l.str = rec[3];
         l.kind = (tail[0] <= 2) ? static_cast<LayerKind>(tail[0]) : LayerKind::Full;
         l.pos = (tail[1] <= 2) ? tail[1] : 0;
+        l.actor = actorFor(l.tex);
         state_.cur.layers.push_back(l);
     }
 
     pc_ = (hdr.pc < code_.size()) ? hdr.pc : 0;
+    for (size_t c = 0; c < chapter_pcs_.size(); ++c)
+        if (pc_ >= chapter_pcs_[c]) state_.current_chapter = chapter_names_[c];
     state_.prev = state_.cur;
     state_.trans = TransType::None;
     // Clamp persisted enums safely (B-10): corrupted/legacy values fall back cleanly.

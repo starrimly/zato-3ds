@@ -24,3 +24,21 @@ enum gfxScreen_t { GFX_TOP = 0, GFX_BOTTOM = 1 };
 enum gfx3dSide_t { GFX_LEFT = 0, GFX_RIGHT = 1 };
 enum { GPU_RGBA8 = 0, GPU_ETC1 = 1, GPU_ETC1A4 = 2, GPU_A8 = 3 };
 #define C2D_Color32(r,g,b,a) (((u32)(a)<<24)|((u32)(b)<<16)|((u32)(g)<<8)|(u32)(r))
+
+enum { GPU_NEAREST = 0 };
+inline void C3D_TexSetFilter(C3D_Tex*, int, int) {}
+inline C2D_SpriteSheet C2D_SpriteSheetLoad(const char* path) {
+    FILE* f = fopen(path, "rb");
+    if (!f) return nullptr;
+    fclose(f);
+    static int dummy;
+    return reinterpret_cast<C2D_SpriteSheet>(&dummy);
+}
+inline void C2D_SpriteSheetFree(C2D_SpriteSheet) {}
+inline C2D_Image C2D_SpriteSheetGetImage(C2D_SpriteSheet, int) {
+    static C3D_Tex tex{1024,1024};
+    static Tex3DS_SubTexture st{1024,1024};
+    return {&tex, &st};
+}
+inline void C2D_PlainImageTint(C2D_ImageTint*, u32, float) {}
+inline void C2D_DrawImageAt(C2D_Image, float,float,float, C2D_ImageTint*,float,float) {}

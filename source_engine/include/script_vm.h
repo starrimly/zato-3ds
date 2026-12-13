@@ -127,6 +127,7 @@ private:
     float baseCps() const;
     void applyRollbackSnapshot(const RollbackSnapshot& snap);
     void snapshotScene();
+    uint8_t actorFor(uint32_t id) const { return id < tex_info_.size() ? tex_info_[id] >> 16 : 0; }
     void layerShow(uint32_t tag, uint32_t tex, LayerKind kind, uint8_t pos, uint32_t anim, uint32_t str);
     Layer* findLayer(uint32_t tag);
     void layerHide(uint32_t tag);

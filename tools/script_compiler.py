@@ -548,7 +548,7 @@ def main() -> None:
         return idx
 
     # date strings occupy fixed indices 0..6 so DATE_SHOW can address them directly
-    translated_count = 0
+    dialogue_zh = translated_count = 0
     date_idx = {}
     for did in range(1, 8):
         en, zh = DATE_STRINGS[did]
@@ -672,6 +672,7 @@ def main() -> None:
 
                 en_txt = normalize_renpy_text(en_raw, is_extend=is_extend)
                 if zh_raw:
+                    dialogue_zh += 1
                     translated_count += 1
                     zh_txt = normalize_renpy_text(zh_raw, is_extend=is_extend)
                     if not zh_txt:
@@ -877,7 +878,9 @@ def main() -> None:
         is_gallery = rel.startswith("images/cgs/") and tex_kind(item["id"]) == KIND_FULL
         if is_gallery:
             gallery.append((item["id"], thumb_by_tex.get(item["id"], 0xFFFFFFFF)))
-        tex_info += struct.pack("<BBH", tex_kind(item["id"]), 1 if is_gallery else 0, 0)
+        actor = {"asya": "a", "marina": "m", "ira": "i", "tosya": "t",
+                 "garin": "g", "lev": "l"}.get(rel.split("/")[2]) if rel.startswith("images/sprites/") else None
+        tex_info += struct.pack("<BBH", tex_kind(item["id"]), int(is_gallery), ord(actor) if actor else 0)
     (out_dir / "tex_info.bin").write_bytes(b"ZTEX" + struct.pack("<I", len(tex_items)) + bytes(tex_info))
 
     # ---- named textures ---------------------------------------------------
@@ -932,8 +935,10 @@ def main() -> None:
         "zbin_version": 2,
         "instructions": len(instructions),
         "zbin_bytes": len(zbin),
-        "dialogue_lines": len(strings_en),
-        "translated_zh_lines": translated_count,
+        "dialogue_lines": sum(ins[0] == OP_SAY for ins in instructions),
+        "translated_zh_lines": dialogue_zh,
+        "total_strings": len(strings_en),
+        "translated_strings": translated_count,
         "say_extend_count": extend_count,
         "say_no_wait_count": no_wait_count,
         "say_newline_count": newline_count,

@@ -27,18 +27,13 @@
 
 A Python toolchain does the conversion on the PC. It compiles the game script into `.zbin` bytecode, builds aligned `.zstr` string tables, bakes textures to `.t3x` and encodes audio to IMA-ADPCM. The 3DS only reads the baked formats, so the runtime does no script parsing or asset conversion.
 
-## v2.1 Verified Metrics (`docs/build_metrics.json`)
+## Build metrics
 
-| Metric | Value | Notes |
-| --- | --- | --- |
-| **Native Codebase** | **8,193 LOC** C++17 + **6,098 LOC** Python | 0 Ren'Py runtime, 18 C++ files + 19 toolchain scripts |
-| **Compiled Script** | **17,514 ops** (`214,319 B`) | 10 chapters, 13 animations, 46 CG gallery entries, 0 missing assets |
-| **Bilingual Localization** | **11,975 / 11,975 (100.0%)** | First-run language selector + instant `[L]` switching |
-| **True Wide & 3D Art** | **209** `800×240` ETC1 BGs/CGs (528 total `.t3x`) | 1:1 physical subpixel wide mode + 4-layer adjustable 3D parallax |
-| **Font Memory Budget** | **5 atlas pages (5.0 MiB RAM)** | 16,860 glyphs across all regular + full-CJK wide 12/14/16px tiers |
-| **Audio Architecture** | **NDSP + CSND auto-fallback** | 84 IMA-ADPCM WAVs; plays out-of-the-box even without `dspfirm.cdc` |
-| **Hardware Support** | **All 6 3DS/2DS models** | Single New-3DS-Enhanced CIA (`64MB` Compact / `124MB 804MHz` Full) |
-| **Release Package** | **`151.79 MiB` CIA** / `122,928 B` 3D Banner | Gate 1 binary audit & Gate 2 17,514-op headless VM test passed |
+<!-- metrics -->
+11,951 dialogue entries · 11,975 total strings · 528 textures · 5 A8 pages · 122,928 B banner
+
+zato-3ds.cia · 164,713,408 B · SHA256 `c944ec63b20d68cdcf0045c1cabd5de031e5fae3162d6f3520a9fe6160ad70c7`
+<!-- /metrics -->
 
 ## Rendering and hardware
 

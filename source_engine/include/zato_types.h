@@ -78,6 +78,7 @@ struct Layer {
     uint32_t  anim = 0xFFFFFFFF; // animation id (0xFFFFFFFF = static)
     uint16_t  anim_frame = 0;
     float     anim_t     = 0.0f;
+    uint8_t actor = 0; // derived from tex_info, never serialized
     LayerKind kind = LayerKind::Full;
     uint8_t   pos  = 0;          // 0=center 1=left 2=right
 };
@@ -85,6 +86,16 @@ struct Layer {
 struct Scene {
     std::vector<Layer> layers;
     bool               bg_white = false;
+    // Ren'Py may keep several expressions on stage until a later hide.
+    // Keep the layers for rollback but only paint the newest expression.
+    bool obscured(const Layer& layer) const {
+        if (!layer.actor) return false;
+        for (auto it = layers.rbegin(); it != layers.rend(); ++it) {
+            if (&*it == &layer) break;
+            if (it->actor == layer.actor && it->pos == layer.pos) return true;
+        }
+        return false;
+    }
     void clear() { layers.clear(); bg_white = false; }
 };
 

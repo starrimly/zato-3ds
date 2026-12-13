@@ -314,10 +314,10 @@ private:
                     const std::vector<std::string>& chapters,
                     const SlotInfo* slots, const GalleryData* gallery);
     void drawGameTop(const RenderState& st, float eye);
-    void updateSpriteFade(const Scene& sc, float dt);
+    unsigned zh_count_ = 0;
     void drawScene(const Scene& sc, float alpha, float x_off, float y_off, float eye,
                    float frame_h = 0.0f, LangMode lang_mode = LangMode::EN_ONLY,
-                   float base_depth = 0.10f, bool is_transition = false);
+                   float base_depth = 0.10f);
     void drawSnow(float eye);
     void drawTextBox(const RenderState& st, float eye);
     void drawNvl(const RenderState& st, float eye);
@@ -426,11 +426,7 @@ private:
     std::vector<TouchRegion> regions_;
     SnowGroup groups_[7];
 
-    // Sprite fade-in (S2-T02b): per-position slot tracking so a new character
-    // sprite eases in over ~0.18s instead of popping in at full alpha.
-    uint16_t prev_sprite_tex_[4] = {0, 0, 0, 0};
-    float    sprite_alpha_[4]    = {1.0f, 1.0f, 1.0f, 1.0f};
-    uint64_t last_fade_tick_     = 0;
+
     DialogueLayoutCache dlg_cache_;
 
     // async preload

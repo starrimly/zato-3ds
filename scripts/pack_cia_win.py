@@ -414,4 +414,19 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    import hashlib
+    # Isolate the complete audit (including child process errors) in one log.
+    if "--audit-child" in sys.argv:
+        main()
+    else:
+        log = ROOT / "dist/gate1.log"
+        log.parent.mkdir(exist_ok=True)
+        with log.open("wb") as out:
+            rc = subprocess.call([sys.executable, "-X", "utf8", __file__, "--audit-child"],
+                                 stdout=out, stderr=subprocess.STDOUT)
+            if not rc:
+                digest = hashlib.sha256((log.parent / "zato-3ds.cia").read_bytes()).hexdigest()
+                out.write(f"sha256={digest}\n".encode())
+            out.write(f"exit_code={rc}\n".encode())
+        print(log.read_text(encoding="utf-8", errors="replace"))
+        sys.exit(rc)

@@ -30,6 +30,11 @@ public:
     bool load(const char* bin_path, const char* atlas_fmt);
     void shutdown();
     bool ok() const { return !glyphs_.empty() && !sheets_.empty(); }
+    size_t atlasBytes() const {
+        size_t bytes = 0;
+        for (const auto* t : page_tex_) bytes += size_t(t->width) * t->height; // A8
+        return bytes;
+    }
     int  pageCount() const { return static_cast<int>(sheets_.size()); }
 
     int   sizeIndex(int px) const;          // exact size, else nearest

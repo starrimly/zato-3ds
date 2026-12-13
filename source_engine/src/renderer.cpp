@@ -115,7 +115,7 @@ bool Renderer::init(const UiText* ui, const HardwareProfile& hw) {
 
     recreateTargets();
 
-    font_.load("romfs:/font/font.bin", "romfs:/font/atlas_%d.t3x");
+    if (!font_.load("romfs:/font/font.bin", "romfs:/font/atlas_%d.t3x")) return false;
 
     // Two full pure-black presented frames right after the targets exist:
     // flushes every double-buffered framebuffer so boot never shows stale
@@ -257,6 +257,8 @@ void Renderer::setNamedTexture(const std::string& name, uint32_t id) { named_[na
 void Renderer::setLineTables(const StringTable* en, const StringTable* zh) {
     lines_en_ = en;
     lines_zh_ = zh;
+    zh_count_ = 0;
+    if (zh) for (const auto& line : zh->entries) if (!line.empty()) ++zh_count_;
 }
 
 uint32_t Renderer::namedTexture(const std::string& name) const {
@@ -697,7 +699,7 @@ void Renderer::drawButton(float x, float y, float w, float h, const std::string&
 // top screen
 // ---------------------------------------------------------------------------
 void Renderer::drawScene(const Scene& sc, float alpha, float x_off, float y_off, float eye,
-                         float frame_h, LangMode lang_mode, float base_depth, bool is_transition) {
+                         float frame_h, LangMode lang_mode, float base_depth) {
     if (alpha <= 0.004f) return;
     const bool framed = (frame_h > 0.0f);
     const float vx = framed ? 6.0f : 0.0f;
@@ -718,7 +720,7 @@ void Renderer::drawScene(const Scene& sc, float alpha, float x_off, float y_off,
     for (const Layer& l : sc.layers) {
         depth += 0.02f;
         if (depth > 0.56f) depth = 0.56f;
-        if (l.kind == LayerKind::Text) continue; // text overlays are drawn after scene layers
+        if (l.kind == LayerKind::Text || sc.obscured(l)) continue; // text overlays are drawn after scene layers
         C2D_SpriteSheet sheet = getOrLoadTexture(l.tex);
         if (!sheet) continue;
         C2D_Image img = C2D_SpriteSheetGetImage(sheet, 0);
@@ -732,16 +734,11 @@ void Renderer::drawScene(const Scene& sc, float alpha, float x_off, float y_off,
             float cx = (l.pos == 1 ? 100.0f : (l.pos == 2 ? 300.0f : 200.0f)) + x_off;
             const float chr_shift = eye * (0.4f - 0.20f * static_cast<float>(sprite_idx));
             ++sprite_idx;
-            const int slot = static_cast<int>(l.pos) & 3;
-            const float a = is_transition ? alpha : (alpha * sprite_alpha_[slot]);
-            if (a <= 0.004f) continue;
-            C2D_ImageTint sprite_tint;
-            C2D_AlphaImageTint(&sprite_tint, a);
             float scale = framed ? std::min(1.0f, vh / std::max(1.0f, h)) : 1.0f;
             float dw = w * scale;
             float dh = h * scale;
             C2D_DrawImageAt(img, cx + chr_shift - dw * 0.5f, vy + vh - dh + y_off,
-                            depth, &sprite_tint, scale, scale);
+                            depth, &tint, scale, scale);
         }
     }
 
@@ -838,26 +835,7 @@ const Renderer::DialogueLayoutCache& Renderer::getDialogueLayout(const RenderSta
     return dlg_cache_;
 }
 
-void Renderer::updateSpriteFade(const Scene& sc, float dt) {
-    for (const Layer& l : sc.layers) {
-        if (l.kind != LayerKind::Sprite || l.tex == kNoTex) continue;
-        const int slot = static_cast<int>(l.pos) & 3;
-        if (prev_sprite_tex_[slot] != static_cast<uint16_t>(l.tex)) {
-            prev_sprite_tex_[slot] = static_cast<uint16_t>(l.tex);
-            sprite_alpha_[slot] = 0.0f;
-        }
-        sprite_alpha_[slot] = std::min(1.0f, sprite_alpha_[slot] + dt * 5.5f);
-    }
-}
-
 void Renderer::drawGameTop(const RenderState& st, float eye) {
-    // Per-frame dt for the sprite fade-in (clamped so a hitch can't jump it).
-    uint64_t now = osGetTime();
-    float dt = last_fade_tick_ ? std::min(0.10f, static_cast<float>(now - last_fade_tick_) / 1000.0f)
-                               : 0.016f;
-    last_fade_tick_ = now;
-    updateSpriteFade(st.cur, dt);
-
     // Determine whether Steam-style framed viewport above the dialogue box is active.
     const bool has_dialogue =
         st.window_alpha > 0.01f && !st.hide_ui && !st.nvl_visible && !st.text_centered &&
@@ -876,48 +854,48 @@ void Renderer::drawGameTop(const RenderState& st, float eye) {
     float e = smooth(t);
     switch (st.trans) {
         case TransType::None:
-            drawScene(st.cur, 1.0f, 0.0f, 0.0f, eye, frame_h, st.lang_mode, 0.10f, false);
+            drawScene(st.cur, 1.0f, 0.0f, 0.0f, eye, frame_h, st.lang_mode, 0.10f);
             break;
         case TransType::Dissolve:
-            drawScene(st.prev, 1.0f - e, 0.0f, 0.0f, eye, frame_h, st.lang_mode, 0.10f, true);
-            drawScene(st.cur, e, 0.0f, 0.0f, eye, frame_h, st.lang_mode, 0.34f, true);
+            drawScene(st.prev, 1.0f - e, 0.0f, 0.0f, eye, frame_h, st.lang_mode, 0.10f);
+            drawScene(st.cur, e, 0.0f, 0.0f, eye, frame_h, st.lang_mode, 0.34f);
             break;
         case TransType::Fade: {
             bool first = (t < 0.5f);
-            drawScene(first ? st.prev : st.cur, 1.0f, 0.0f, 0.0f, eye, frame_h, st.lang_mode, 0.10f, true);
+            drawScene(first ? st.prev : st.cur, 1.0f, 0.0f, 0.0f, eye, frame_h, st.lang_mode, 0.10f);
             float k = 1.0f - std::fabs(2.0f * t - 1.0f);
             C2D_DrawRectSolid(0, 0, 0.65f, kTopW, kTopH, C2D_Color32(0, 0, 0, static_cast<uint8_t>(255 * k)));
             break;
         }
         case TransType::Hold:
-            drawScene(st.cur, 1.0f, 0.0f, 0.0f, eye, frame_h, st.lang_mode, 0.10f, true);
+            drawScene(st.cur, 1.0f, 0.0f, 0.0f, eye, frame_h, st.lang_mode, 0.10f);
             break;
         case TransType::Punch: {
             float p = std::clamp(t, 0.0f, 1.0f);
             float off = std::sinf(p * 42.0f) * (1.0f - p) * 7.0f;
-            if (st.trans_h) drawScene(st.cur, 1.0f, off, 0.0f, eye, frame_h, st.lang_mode, 0.10f, true);
-            else            drawScene(st.cur, 1.0f, 0.0f, off, eye, frame_h, st.lang_mode, 0.10f, true);
+            if (st.trans_h) drawScene(st.cur, 1.0f, off, 0.0f, eye, frame_h, st.lang_mode, 0.10f);
+            else            drawScene(st.cur, 1.0f, 0.0f, off, eye, frame_h, st.lang_mode, 0.10f);
             break;
         }
         case TransType::SlideInRight:
-            drawScene(st.prev, 1.0f, 0.0f, 0.0f, eye, frame_h, st.lang_mode, 0.10f, true);
-            drawScene(st.cur, 1.0f, (1.0f - e) * kTopW, 0.0f, eye, frame_h, st.lang_mode, 0.34f, true);
+            drawScene(st.prev, 1.0f, 0.0f, 0.0f, eye, frame_h, st.lang_mode, 0.10f);
+            drawScene(st.cur, 1.0f, (1.0f - e) * kTopW, 0.0f, eye, frame_h, st.lang_mode, 0.34f);
             break;
         case TransType::SlideInLeft:
-            drawScene(st.prev, 1.0f, 0.0f, 0.0f, eye, frame_h, st.lang_mode, 0.10f, true);
-            drawScene(st.cur, 1.0f, -(1.0f - e) * kTopW, 0.0f, eye, frame_h, st.lang_mode, 0.34f, true);
+            drawScene(st.prev, 1.0f, 0.0f, 0.0f, eye, frame_h, st.lang_mode, 0.10f);
+            drawScene(st.cur, 1.0f, -(1.0f - e) * kTopW, 0.0f, eye, frame_h, st.lang_mode, 0.34f);
             break;
         case TransType::SlideOutLeft:
-            drawScene(st.cur, 1.0f, 0.0f, 0.0f, eye, frame_h, st.lang_mode, 0.10f, true);
-            drawScene(st.prev, 1.0f, -e * kTopW, 0.0f, eye, frame_h, st.lang_mode, 0.34f, true);
+            drawScene(st.cur, 1.0f, 0.0f, 0.0f, eye, frame_h, st.lang_mode, 0.10f);
+            drawScene(st.prev, 1.0f, -e * kTopW, 0.0f, eye, frame_h, st.lang_mode, 0.34f);
             break;
         case TransType::SlideOutRight:
-            drawScene(st.cur, 1.0f, 0.0f, 0.0f, eye, frame_h, st.lang_mode, 0.10f, true);
-            drawScene(st.prev, 1.0f, e * kTopW, 0.0f, eye, frame_h, st.lang_mode, 0.34f, true);
+            drawScene(st.cur, 1.0f, 0.0f, 0.0f, eye, frame_h, st.lang_mode, 0.10f);
+            drawScene(st.prev, 1.0f, e * kTopW, 0.0f, eye, frame_h, st.lang_mode, 0.34f);
             break;
         case TransType::PushLeft:
-            drawScene(st.prev, 1.0f, -e * kTopW, 0.0f, eye, frame_h, st.lang_mode, 0.10f, true);
-            drawScene(st.cur, 1.0f, (1.0f - e) * kTopW, 0.0f, eye, frame_h, st.lang_mode, 0.34f, true);
+            drawScene(st.prev, 1.0f, -e * kTopW, 0.0f, eye, frame_h, st.lang_mode, 0.10f);
+            drawScene(st.cur, 1.0f, (1.0f - e) * kTopW, 0.0f, eye, frame_h, st.lang_mode, 0.34f);
             break;
     }
 
@@ -1672,7 +1650,9 @@ void Renderer::drawDiagnostics(const RenderState& st) {
     snprintf(buf, sizeof(buf), "Frame Time: P50=%.1fms  P95=%.1fms  P99=%.1fms",
              st.frame_p50_ms, st.frame_p95_ms, st.frame_p99_ms);
     line(buf);
-    snprintf(buf, sizeof(buf), "Font Pages: %d (<=4 MiB)  ZH: 100.0%% (11975/11975)", font_.pageCount());
+    const unsigned total = lines_en_ ? lines_en_->size() : 0;
+    snprintf(buf, sizeof(buf), "A8 %d / %lu KiB   ZH %u/%u %.1f%%", font_.pageCount(),
+             (unsigned long)(font_.atlasBytes() / 1024), zh_count_, total, total ? 100.0 * zh_count_ / total : 0.0);
     line(buf);
     if (st.audio_is_csnd) {
         font_.drawCentered(kBotW * 0.5f, 184.0f, si, ui(UI_AUDIO_CSND_TIP, st.lang_mode), COL_AMBER, 0.30f);

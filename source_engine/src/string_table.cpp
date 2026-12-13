@@ -17,6 +17,7 @@ bool StringTable::loadFromFile(const char* path) {
     if (std::memcmp(buf.data(), "ZSTR", 4) != 0) return false;
     std::memcpy(&count, buf.data() + 4, 4);
     size_t off = 8;
+    if (count > (buf.size() - off) / 4) return false;
     entries.reserve(count);
     for (uint32_t i = 0; i < count; ++i) {
         uint32_t len = 0;

@@ -71,7 +71,7 @@ if [ -f /work/source_engine/zato-3ds.smdh ]; then
 fi
 
 echo "=== [3/4] Packaging Home Menu Banner & CIA ==="
-if command -v bannertool >/dev/null 2>&1 && command -v makerom >/dev/null 2>&1; then
+if command -v bannertool >/dev/null 2>&1; then
     if [ -f /work/assets_native/banner_3d.cgfx ]; then
         echo "[banner] 3D CGFX banner: assets_native/banner_3d.cgfx"
         bannertool makebanner \
@@ -102,22 +102,8 @@ if command -v bannertool >/dev/null 2>&1 && command -v makerom >/dev/null 2>&1; 
         -r regionfree \
         -i /work/assets_native/icon.png \
         -o /work/dist/icon.smdh
-    if makerom -f cia \
-        -o /work/dist/zato-3ds.cia \
-        -DAPP_ENCRYPTED=false \
-        -rsf /work/assets_native/zato.rsf \
-        -target t \
-        -exefslogo \
-        -elf /work/dist/zato-3ds.elf \
-        -icon /work/dist/icon.smdh \
-        -banner /work/dist/banner.bnr \
-        -romfs /work/dist/romfs; then
-        echo "=== [4/4] CIA BUILT SUCCESSFULLY: /work/dist/zato-3ds.cia ==="
-    else
-        echo "[ERROR] 容器内 makerom 不可用，请在 Windows 宿主机运行 python scripts/pack_cia_win.py" >&2
-    fi
 else
-    echo "[NOTE] bannertool/makerom unavailable; .3dsx built cleanly at /work/dist/zato-3ds.3dsx"
+    echo "[ERROR] bannertool unavailable" >&2
+    exit 1
 fi
-
-ls -lh /work/dist/
+echo "=== [4/4] Ready for Windows makerom ==="

@@ -175,7 +175,8 @@ int main(int /*argc*/, char* /*argv*/[]) {
     zato::VideoPlayer  video_player;
     g_video_ptr = &video_player;
 
-    if (!ui_text.load("romfs:")) {
+    const bool ui_ok = ui_text.load("romfs:");
+    if (!ui_ok) {
         logBootStep("UiText load FAILED (ui_text)");
     }
     for (int i = 0; i < 13; ++i) slots[i].exists = false;
@@ -192,15 +193,34 @@ int main(int /*argc*/, char* /*argv*/[]) {
     g_audio_ptr = &audio;
     aptHook(&g_apt_cookie, aptHookCallback, nullptr);
 
-    if (!renderer.init(&ui_text, hw)) {
+    const bool render_ok = renderer.init(&ui_text, hw);
+    if (!render_ok) {
         logBootStep("renderer.init FAILED");
     } else {
         logBootStep("renderer.init ok");
     }
 
-    bool vm_ok = vm.init("romfs:", &audio, &renderer);
+    bool vm_ok = render_ok && ui_ok && vm.init("romfs:", &audio, &renderer);
     logBootStep(vm_ok ? "vm.init ok" : "vm.init FAILED");
 
+    if (!vm_ok) {
+        aptUnhook(&g_apt_cookie);
+        audio.shutdown();
+        renderer.shutdown();
+        gfxInitDefault();
+        consoleInit(GFX_BOTTOM, nullptr);
+        printf("Z.A.T.O. / Startup failed\n\n%s\n\nReinstall the package.\nSTART  Exit\n",
+               R_FAILED(rc) ? "Cannot mount RomFS" : !render_ok ? "Missing or invalid font / atlas" :
+               !ui_ok ? "Missing UI strings" : "Invalid script or string table");
+        while (aptMainLoop()) {
+            hidScanInput();
+            if (hidKeysDown() & KEY_START) break;
+            gspWaitForVBlank();
+        }
+        gfxExit();
+        if (R_SUCCEEDED(rc)) romfsExit();
+        return 1;
+    }
     auto& st = vm.state();
     st.video_player = &video_player;
     st.music_vol = audio.getMusicVolume();
