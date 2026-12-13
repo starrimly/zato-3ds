@@ -1,6 +1,7 @@
 #include "font.h"
 #include "util.h"
 #include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 
@@ -219,7 +220,70 @@ const Glyph* FontAtlas::glyphFor(int size_idx, uint32_t cp) const {
     return find(size_idx, '?');
 }
 
+namespace {
+struct Style {
+    bool italic = false, bold = false;
+    int px = 0;
+    uint32_t rgb = 0;
+    bool colored = false;
+};
+
+struct Span {
+    Style style;
+    std::string text;
+    std::string tags;
+};
+
+std::vector<Span> styled(const std::string& text) {
+    std::vector<Span> runs;
+    std::vector<std::string> stack;
+    for (size_t at = 0; at < text.size();) {
+        if (text[at] == '{') {
+            auto end = text.find('}', at);
+            if (end == std::string::npos) break;
+            auto tag = text.substr(at+1, end-at-1);
+            if (tag == "reset") stack.clear();
+            else if (!tag.empty() && tag[0] == '/') {
+                for (size_t i = stack.size(); i-- > 0;)
+                    if (stack[i].substr(0,stack[i].find('=')) == tag.substr(1)) {
+                        stack.erase(stack.begin()+i);
+                        break;
+                    }
+            } else stack.push_back(tag);
+            at = end+1;
+            continue;
+        }
+        Span run;
+        Style& st = run.style;
+        for (auto& tag : stack) {
+            run.tags += "{" + tag + "}";
+            if (tag == "i") st.italic = true;
+            if (tag == "b") st.bold = true;
+            if (tag.find("size=") == 0) st.px = tag[5] == '-' ? 12 : 14;
+            if (tag.find("color=#") == 0) {
+                auto hex = tag.substr(7);
+                if (hex.size() == 3) hex = {hex[0],hex[0],hex[1],hex[1],hex[2],hex[2]};
+                auto rgb = std::strtoul(hex.c_str(), nullptr, 16);
+                st.colored = true;
+                st.rgb = C2D_Color32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, 0);
+            }
+        }
+        auto end = text.find('{',at);
+        run.text = text.substr(at,end-at);
+        runs.push_back(std::move(run));
+        at = end;
+    }
+    return runs;
+}
+}
+
 float FontAtlas::measure(const std::string& utf8, int size_idx) const {
+    if (utf8.find('{') != std::string::npos) {
+        float width = 0;
+        for (const auto& r : styled(utf8))
+            width += measure(r.text, r.style.px ? sizeIndex(r.style.px) : size_idx);
+        return width;
+    }
     std::vector<uint32_t> cps;
     utf8Decode(utf8, cps);
     float w = 0.0f;
@@ -232,6 +296,33 @@ float FontAtlas::measure(const std::string& utf8, int size_idx) const {
 
 void FontAtlas::wrap(const std::string& utf8, int size_idx, float max_w, std::vector<std::string>& out) const {
     out.clear();
+    if (utf8.find('{') != std::string::npos) {
+        std::string line;
+        float width = 0;
+        for (const auto& r : styled(utf8)) {
+            int si = r.style.px ? sizeIndex(r.style.px) : size_idx;
+            std::vector<uint32_t> cps;
+            utf8Decode(r.text, cps);
+            bool first = true;
+            for (auto cp : cps) {
+                auto* g = glyphFor(si, cp);
+                float w = g ? g->adv64/64.f : 0;
+                if (cp == '\n' || (width > 0 && width + w > max_w - 2)) {
+                    out.push_back(line);
+                    first = true;
+                    width = 0;
+                    line.clear();
+                    if (cp == '\n') continue;
+                }
+                if (first) line += "{reset}" + r.tags;
+                first = false;
+                utf8Append(line, cp);
+                width += w;
+            }
+        }
+        if (!line.empty()) out.push_back(line);
+        return;
+    }
     if (max_w <= 1.0f) {
         out.push_back(utf8);
         return;
@@ -331,7 +422,7 @@ void FontAtlas::wrap(const std::string& utf8, int size_idx, float max_w, std::ve
     }
 }
 
-void FontAtlas::drawInternal(float x, float y, int size_idx, const std::string& utf8, uint32_t color, float depth) {
+void FontAtlas::drawInternal(float x, float y, int size_idx, const std::string& utf8, uint32_t color, float depth, bool italic) {
     if (!ok()) return;
     // Integer pixel alignment: snap to whole pixels to kill sub-pixel blur.
     x = floorf(x + 0.5f);
@@ -408,7 +499,15 @@ void FontAtlas::drawInternal(float x, float y, int size_idx, const std::string& 
                 sx_g = 1.0f;
                 sy_g = 1.0f;
             }
-            C2D_DrawImageAt(img, dx, floorf(dy + 0.5f), depth, &tint, sx_g, sy_g);
+            if (italic && gd->h >= 4) {
+                // Two horizontal strips keep the baseline fixed on a 12px face.
+                auto top = *img.subtex, bottom = top;
+                top.height /= 2;
+                bottom.height -= top.height;
+                top.bottom = bottom.top = top.top + (top.bottom-top.top) * top.height / gd->h;
+                C2D_DrawImageAt({img.tex, &top}, dx+1, roundf(dy), depth, &tint, sx_g, sy_g);
+                C2D_DrawImageAt({img.tex, &bottom}, dx, roundf(dy)+top.height, depth, &tint, sx_g, sy_g);
+            } else C2D_DrawImageAt(img, dx, roundf(dy), depth, &tint, sx_g, sy_g);
         }
         pen += static_cast<float>(g->adv64) / 64.0f;
     }
@@ -416,6 +515,18 @@ void FontAtlas::drawInternal(float x, float y, int size_idx, const std::string& 
 
 void FontAtlas::draw(float x, float y, int size_idx, const std::string& utf8, uint32_t color, float depth, bool shadow) {
     if (utf8.empty()) return;
+    if (utf8.find('{') != std::string::npos) {
+        for (const auto& r : styled(utf8)) {
+            const auto& st = r.style;
+            int si = st.px ? sizeIndex(st.px) : size_idx;
+            uint32_t ink = st.colored ? (color & 0xff000000) | st.rgb : color;
+            if (shadow) drawInternal(x+1, y+1, si, r.text, color & 0xff000000, depth-.002f, st.italic);
+            drawInternal(x, y, si, r.text, ink, depth, st.italic);
+            if (st.bold) drawInternal(x+1, y, si, r.text, ink, depth, st.italic);
+            x += measure(r.text, si);
+        }
+        return;
+    }
     if (shadow) {
         uint32_t a = (color >> 24) & 0xFF;
         uint32_t sh = C2D_Color32(0, 0, 0, static_cast<uint8_t>(a * 0.8f));

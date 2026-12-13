@@ -50,6 +50,40 @@ const std::vector<std::string>& logTail() {
     return snapshot;
 }
 
+size_t utf8CharCount(const std::string& s) {
+    size_t count = 0;
+    bool tag = false;
+    for (unsigned char c : s) {
+        if (c == '{') tag = true;
+        if (!tag && (c & 0xc0) != 0x80) ++count;
+        if (c == '}') tag = false;
+    }
+    return count;
+}
+
+std::string utf8Prefix(const std::string& s, size_t max_chars) {
+    if (max_chars == 0 || s.empty()) return std::string();
+    size_t n = 0, i = 0;
+    while (i < s.size()) {
+        if (s[i] == '{') {
+            size_t end = s.find('}', i);
+            if (end == std::string::npos) break;
+            i = end + 1;
+            continue;
+        }
+        unsigned char c = static_cast<unsigned char>(s[i]);
+        size_t len = 1;
+        if      ((c & 0xF8) == 0xF0) len = 4;
+        else if ((c & 0xF0) == 0xE0) len = 3;
+        else if ((c & 0xE0) == 0xC0) len = 2;
+        if (i + len > s.size()) break; // truncated tail byte sequence
+        if (n == max_chars) break;
+        ++n;
+        i += len;
+    }
+    return s.substr(0, i);
+}
+
 void utf8Decode(const std::string& s, std::vector<uint32_t>& out) {
     out.clear();
     out.reserve(s.size());

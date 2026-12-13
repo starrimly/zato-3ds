@@ -27,21 +27,41 @@ def probe_audio(src: Path) -> dict:
         return {"ok": False, "error": str(e)}
 
 
-def transcode_ima_adpcm(src: Path, dst: Path, sample_rate: int = 24000) -> tuple[bool, str]:
+def loop_pcm(src, rate):
+    """Remove encoder silence and overlap the seam, ending on an IMA block."""
+    import numpy as np
+    pcm = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(src), "-ar", str(rate),
+                                   "-ac", "2", "-f", "s16le", "-"])
+    a = np.frombuffer(pcm, dtype="<i2").reshape(-1, 2).astype(np.float32)
+    active = np.where(np.max(np.abs(a), axis=1) > 16)[0]
+    if len(active) and active[-1] - active[0] > rate:
+        a = a[active[0]:active[-1] + 1]
+    # 1024 byte stereo block = 1 predictor + 1016 samples per channel.
+    n = (len(a) - rate // 50) // 1017 * 1017
+    if n <= rate // 2:
+        return pcm
+    overlap = len(a) - n
+    gain = np.linspace(0, 1, overlap, dtype=np.float32)[:, None]
+    a[:overlap] = a[n:] * (1 - gain) + a[:overlap] * gain
+    return a[:n].astype("<i2").tobytes()
+
+
+def transcode_ima_adpcm(src: Path, dst: Path, sample_rate: int = 24000, looping=False) -> tuple[bool, str]:
     """Transcode any source audio to clean 24000Hz stereo 4-bit IMA-ADPCM WAV."""
     dst.parent.mkdir(parents=True, exist_ok=True)
+    data = loop_pcm(src, sample_rate) if looping else None
     cmd = [
         "ffmpeg", "-y", "-v", "error",
-        "-i", str(src),
+        *(["-f", "s16le", "-ar", str(sample_rate), "-ac", "2", "-i", "-"] if looping else ["-i", str(src)]),
         "-ar", str(sample_rate),
         "-ac", "2",
         "-c:a", "adpcm_ima_wav",
         "-block_size", "1024",
         str(dst),
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True)
+    res = subprocess.run(cmd, input=data, capture_output=True)
     if res.returncode != 0:
-        return False, res.stderr.strip()
+        return False, res.stderr.decode(errors="replace").strip()
     if not dst.exists() or dst.stat().st_size <= 64:
         return False, "empty output wav"
     return True, ""
@@ -62,6 +82,12 @@ def main() -> None:
     files = sorted([f for f in args.raw_dir.rglob("*") if f.is_file()])
     report = {"total": len(files), "ok": 0, "failed": [], "total_bytes": 0, "files": {}}
 
+    import re
+    ir = json.loads((args.raw_dir.parent / "_script_ir.json").read_text(encoding="utf-8"))
+    music = {m[1].lower() for ops in ir.values() for op in ops
+             if (m := re.match(r'play\s+music\s+"audio/([^"]+)"', op.get("text", ""), re.I))}
+    print(f"[BGM] {len(music)} loop sources")
+
     def process_one(f: Path):
         rel = f.relative_to(args.raw_dir).as_posix()
         if args.probe_only:
@@ -69,7 +95,7 @@ def main() -> None:
             return rel, pr["ok"], pr.get("error", ""), 0, pr.get("info", {})
         safe_name = rel.replace("/", "_").replace(".", "_") + ".wav"
         out_wav = args.out_dir / safe_name
-        ok, err = transcode_ima_adpcm(f, out_wav, args.sample_rate)
+        ok, err = transcode_ima_adpcm(f, out_wav, args.sample_rate, rel.lower() in music)
         sz = out_wav.stat().st_size if ok else 0
         return rel, ok, err, sz, {"baked": out_wav.name, "bytes": sz, "codec": "adpcm_ima_wav", "sr": args.sample_rate}
 
@@ -87,6 +113,10 @@ def main() -> None:
     (args.out_dir / "_audio_audit.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
     mb = report["total_bytes"] / (1024 * 1024)
     print(f"[AUDIO DONE] {report['ok']}/{report['total']} OK, {len(report['failed'])} failed, total={mb:.2f} MB")
+
+
+    if report["failed"]:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

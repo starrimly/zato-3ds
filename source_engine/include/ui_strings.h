@@ -128,6 +128,8 @@ enum UiStr : int {
     UI_PEEK_BI_HINT = 122,
     UI_HINT_SAVE_OPS = 123,
     UI_HINT_LOAD_OPS = 124,
-    UI_COUNT = 125
+    UI_ACCEPT = 125,
+    UI_BACK = 126,
+    UI_COUNT = 127
 };
 } // namespace zato

@@ -39,6 +39,7 @@ echo "Ready: ${TEX_COUNT} textures, ${THUMB_COUNT} thumbs, font atlas sheets com
 
 # Prepare clean RomFS staging directory
 mkdir -p /work/dist/romfs
+cp -f /work/baked_romfs/intro_subs.zsub /work/dist/romfs/
 cp -f /work/baked_romfs/script.zbin /work/dist/romfs/
 cp -f /work/baked_romfs/*.zstr /work/dist/romfs/
 cp -f /work/baked_romfs/tex_info.bin /work/dist/romfs/

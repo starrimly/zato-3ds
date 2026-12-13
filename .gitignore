@@ -31,6 +31,7 @@ translations/en.json
 # Copyrighted/generated native assets; keep only the CIA RSF
 assets_native/*
 !assets_native/zato.rsf
+!assets_native/intro_subs.json
 
 # Python & IDE
 __pycache__/

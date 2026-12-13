@@ -289,7 +289,7 @@ void parseTimedText(const std::string& raw, std::string& clean_out,
                 e.value = 45.0f;
                 events_out.push_back(e);
             }
-            // {nw} and any unknown tag are stripped, never rendered.
+            else if (tag != "nw") clean_out.append(raw, i, close - i + 1);
             i = close + 1;
             continue;
         }
@@ -836,6 +836,8 @@ void ScriptVM::handleSay(const ScriptInstruction& ins, uint32_t pc_index, bool s
             line.text_zh = state_.text_zh;
             backlog_.push_back(std::move(line));
         }
+        if (!extend) state_.page = 0;
+        state_.pages = 1;
         state_.say_seq++;
         state_.reveal_en_chars = extend ? static_cast<float>(prev_en) : 0.0f;
         state_.reveal_zh_chars = extend ? static_cast<float>(prev_zh) : 0.0f;
@@ -858,14 +860,11 @@ void ScriptVM::handleSay(const ScriptInstruction& ins, uint32_t pc_index, bool s
 uint32_t ScriptVM::findSayBase(uint32_t say_pc) const {
     if (code_.empty() || say_pc >= code_.size()) return 0;
     uint32_t i = say_pc;
-    while (i > 0) {
-        uint32_t p = i - 1;
-        while (p > 0 && (code_[p].op == OpCode::NOP || code_[p].op == OpCode::LABEL)) --p;
-        if (code_[p].op == OpCode::SAY && (code_[p].flags & kSayFlagExtend)) {
-            i = p;
-            continue;
-        }
-        break;
+    while (i > 0 && (code_[i].flags & kSayFlagExtend)) {
+        auto p = i;
+        while (p > 0 && code_[--p].op != OpCode::SAY) {}
+        if (code_[p].op != OpCode::SAY) break;
+        i = p;
     }
     return i;
 }
@@ -890,6 +889,8 @@ void ScriptVM::rebuildExtendChain(uint32_t base_pc, uint32_t say_pc) {
                                                  : state_.reveal_en_chars;
     state_.reveal_done = true;
     state_.say_seq++;
+    state_.page = 0;
+    state_.pages = 1;
     ev_en_idx_ = events_en_.size();
     ev_zh_idx_ = events_zh_.size();
     wait_en_ = 0.0f;
@@ -1002,6 +1003,7 @@ void ScriptVM::executeUntilWait() {
                     layerShow(ins.arg2, ins.arg1, kind, static_cast<uint8_t>(ins.arg0), kNoTex, kNoTex);
                     if (kind == LayerKind::Full) markSeen(ins.arg1);
                 }
+                if (Layer* l = findLayer(ins.arg2)) l->shaking = (ins.flags & 16) != 0;
                 break;
             }
 
@@ -1141,6 +1143,12 @@ void ScriptVM::advance(bool force_skip) {
     }
     if (waiting_for_input_ && !state_.reveal_done) {
         finishReveal();
+        return;
+    }
+    if (!force_skip && waiting_for_input_ && state_.page + 1 < state_.pages) {
+        ++state_.page;
+        auto_timer_ = 0;
+        say_no_wait_ = false;
         return;
     }
     say_no_wait_ = false;
@@ -1418,7 +1426,14 @@ bool ScriptVM::loadSlot(int slot) {
             state_.current_bgm_name.clear();
         }
     }
-    executeUntilWait();
+    state_.page = 0;
+    state_.pages = 1;
+    if (pc_ < code_.size() && code_[pc_].op == OpCode::SAY && (code_[pc_].flags & kSayFlagExtend)) {
+        say_base_pc_ = findSayBase(pc_);
+        rebuildExtendChain(say_base_pc_, pc_);
+        ++pc_;
+        waiting_for_input_ = state_.waiting = true;
+    } else executeUntilWait();
     return true;
 }
 

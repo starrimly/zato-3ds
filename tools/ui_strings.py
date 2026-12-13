@@ -147,6 +147,8 @@ UI_STRINGS = [
     ("peek_bi_hint", "Bilingual Mode  |  <- Back  -> Skip", "中英双语中  |  ← 回退  → 快进"),
     ("hint_save_ops", "A:Save  Y:Delete  B:Back", "A:存档  Y:删除  B:返回"),
     ("hint_load_ops", "A:Load  Y:Delete  B:Back", "A:读档  Y:删除  B:返回"),
+    ("accept", "[A] OK", "[A] 确认"),
+    ("back", "[B] Back", "[B] 返回"),
 ]
 
 UI_INDEX = {k: i for i, (k, _en, _zh) in enumerate(UI_STRINGS)}

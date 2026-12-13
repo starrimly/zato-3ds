@@ -35,6 +35,7 @@ public:
     void onResume();
 
     bool isPlaying() const { return playing_; }
+    uint32_t elapsedMs() const { return elapsed_ms_; }
     float progress() const { return progress_; }
 
 private:
@@ -66,6 +67,7 @@ private:
     bool     half_idct_    = false;
     uint32_t current_frame_ = 0xFFFFFFFFu;
     bool     playing_      = false;
+    uint32_t elapsed_ms_ = 0;
     float    progress_     = 0.0f;
     u64      start_ms_    = 0;
     uint64_t suspend_ms_  = 0;

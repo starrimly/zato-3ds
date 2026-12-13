@@ -232,6 +232,7 @@ bool VideoPlayer::open(const char* zvid_path, const char* wav_path, AudioEngine*
     memset(abufs_, 0, sizeof(abufs_));
     memset(abuf_start_, 0, sizeof(abuf_start_));
     queued_samples_ = 0;
+    elapsed_ms_ = 0;
     last_clock_samples_ = 0;
     eos_tick_ = 0;
     eos_seen_ = false;
@@ -545,6 +546,7 @@ void VideoPlayer::update() {
         }
     }
 
+    elapsed_ms_ = static_cast<uint32_t>(audio_elapsed_ms);
     progress_ = (duration_ms_ > 0)
         ? std::min(1.0f, static_cast<float>(audio_elapsed_ms) / static_cast<float>(duration_ms_))
         : 1.0f;
@@ -825,6 +827,7 @@ void VideoPlayer::close() {
     audio_eos_ = false;
     wav_cursor_ = 0;
     queued_samples_ = 0;
+    elapsed_ms_ = 0;
     last_clock_samples_ = 0;
     eos_tick_ = 0;
     eos_seen_ = false;

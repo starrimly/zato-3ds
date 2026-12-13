@@ -47,31 +47,6 @@ inline float smooth(float t) {
 // ---------------------------------------------------------------------------
 // UTF-8 helpers (S2-T02b typewriter reveal)
 // ---------------------------------------------------------------------------
-size_t utf8CharCount(const std::string& s) {
-    size_t n = 0;
-    for (unsigned char c : s) {
-        if ((c & 0xC0) != 0x80) ++n;
-    }
-    return n;
-}
-
-std::string utf8Prefix(const std::string& s, size_t max_chars) {
-    if (max_chars == 0 || s.empty()) return std::string();
-    size_t n = 0, i = 0;
-    while (i < s.size()) {
-        unsigned char c = static_cast<unsigned char>(s[i]);
-        size_t len = 1;
-        if      ((c & 0xF8) == 0xF0) len = 4;
-        else if ((c & 0xF0) == 0xE0) len = 3;
-        else if ((c & 0xE0) == 0xC0) len = 2;
-        if (i + len > s.size()) break; // truncated tail byte sequence
-        if (n == max_chars) break;
-        ++n;
-        i += len;
-    }
-    return s.substr(0, i);
-}
-
 namespace {
 // Typewriter reveal: EN and ZH carry independent character cursors so a long
 // translation can never cut the other language short. Once reveal_done (or
@@ -126,6 +101,7 @@ bool Renderer::init(const UiText* ui, const HardwareProfile& hw) {
     // draw site falls back to the old solid-rectangle look when missing.
     // All 8 core sheets warm-load here up front: no first-frame disk hitch.
     loadUiTextures();
+    if (!subtitles_.load("romfs:/intro_subs.zsub")) logLine("[op] missing or invalid track");
 
     max_cache_slots_ = hw_.texCacheMaxSlots();
     max_cache_bytes_ = hw_.texCacheMaxBytes();
@@ -489,10 +465,9 @@ TextBlock Renderer::layoutText(const std::string& text, float max_w, int max_lin
         font_.wrap(text, si, max_w, lines);
         bool last = (i + 1 == px.size());
         if (static_cast<int>(lines.size()) <= max_lines || last) {
-            if (static_cast<int>(lines.size()) > max_lines) lines.resize(max_lines);
             out.lines = lines;
             out.size_idx = si;
-            out.line_h = font_.lineHeight(si);
+            out.line_h = text.find("{size=") != std::string::npos ? 20.f : font_.lineHeight(si);
             out.height = out.line_h * static_cast<float>(lines.size());
             return out;
         }
@@ -726,10 +701,11 @@ void Renderer::drawScene(const Scene& sc, float alpha, float x_off, float y_off,
         C2D_Image img = C2D_SpriteSheetGetImage(sheet, 0);
         float w = static_cast<float>(img.subtex->width);
         float h = static_cast<float>(img.subtex->height);
+        const float shake = l.shaking ? roundf(2.f*sinf((osGetTime()%1000)*.025133f)) : 0.f;
         if (l.kind == LayerKind::Full) {
             float sx = (vw + 16.0f) / w;
             float sy = vh / h;
-            C2D_DrawImageAt(img, vx + x_off - 8.0f + bg_shift, vy + y_off, depth, &tint, sx, sy);
+            C2D_DrawImageAt(img, vx + x_off - 8.0f + bg_shift + shake, vy + y_off, depth, &tint, sx, sy);
         } else {
             float cx = (l.pos == 1 ? 100.0f : (l.pos == 2 ? 300.0f : 200.0f)) + x_off;
             const float chr_shift = eye * (0.4f - 0.20f * static_cast<float>(sprite_idx));
@@ -737,7 +713,7 @@ void Renderer::drawScene(const Scene& sc, float alpha, float x_off, float y_off,
             float scale = framed ? std::min(1.0f, vh / std::max(1.0f, h)) : 1.0f;
             float dw = w * scale;
             float dh = h * scale;
-            C2D_DrawImageAt(img, cx + chr_shift - dw * 0.5f, vy + vh - dh + y_off,
+            C2D_DrawImageAt(img, cx + shake + chr_shift - dw * 0.5f, vy + vh - dh + y_off,
                             depth, &tint, scale, scale);
         }
     }
@@ -798,6 +774,7 @@ const Renderer::DialogueLayoutCache& Renderer::getDialogueLayout(const RenderSta
         : static_cast<uint32_t>(std::max(0.0f, st.reveal_zh_chars));
 
     if (dlg_cache_.valid &&
+        dlg_cache_.page == st.page &&
         dlg_cache_.say_seq == st.say_seq &&
         dlg_cache_.en_chars == en_c &&
         dlg_cache_.zh_chars == zh_c &&
@@ -807,10 +784,12 @@ const Renderer::DialogueLayoutCache& Renderer::getDialogueLayout(const RenderSta
         dlg_cache_.has_portrait == has_portrait &&
         dlg_cache_.wide_mode == wide_mode_ &&
         dlg_cache_.text_w == text_w) {
+        st.pages = dlg_cache_.pages;
         return dlg_cache_;
     }
 
     dlg_cache_.valid = true;
+    dlg_cache_.page = st.page;
     dlg_cache_.say_seq = st.say_seq;
     dlg_cache_.en_chars = en_c;
     dlg_cache_.zh_chars = zh_c;
@@ -823,15 +802,17 @@ const Renderer::DialogueLayoutCache& Renderer::getDialogueLayout(const RenderSta
     dlg_cache_.en = TextBlock{};
     dlg_cache_.zh = TextBlock{};
 
-    const std::vector<int> px = (st.font_size == 1) ? std::vector<int>{16, 14, 12} : std::vector<int>{14, 12};
-    const int max_lines = (show_en && show_zh) ? 3 : 4;
+    const std::vector<int> px = (st.font_size == 1) ? std::vector<int>{14} : std::vector<int>{12};
+    const int max_lines = (show_en && show_zh) ? 2 : 4;
     std::string en_text, zh_text;
     revealTruncate(st, en_text, zh_text);
     if (show_en) dlg_cache_.en = layoutText(en_text, text_w, max_lines, px);
     if (show_zh) dlg_cache_.zh = layoutText(zh_text, text_w, max_lines, px);
+    pageText(dlg_cache_.en, dlg_cache_.zh, st.page, max_lines, dlg_cache_.pages);
+    st.pages = dlg_cache_.pages;
     dlg_cache_.total_h = dlg_cache_.en.height + dlg_cache_.zh.height +
                          ((dlg_cache_.en.height > 0.0f && dlg_cache_.zh.height > 0.0f) ? 3.0f : 0.0f);
-    dlg_cache_.box_h = (show_en && show_zh) ? std::clamp(dlg_cache_.total_h + 20.0f, 76.0f, 96.0f) : 76.0f;
+    dlg_cache_.box_h = std::max(76.f, ceilf((dlg_cache_.total_h+24)/4)*4);
     return dlg_cache_;
 }
 
@@ -1011,13 +992,13 @@ void Renderer::drawTextBox(const RenderState& st, float eye) {
         }
     }
 
-    const std::string& spk = (st.lang_mode == LangMode::ZH_ONLY) ? st.speaker_zh : st.speaker_en;
+    const std::string& spk = speakerName(st.speaker_en, st.speaker_zh, st.lang_mode);
     if (!spk.empty()) {
         int nsi = font_.sizeIndex(14);
         float name_w = font_.measure(spk, nsi);
         float nh = 20.0f;
         float nx = box_x + 12.0f;
-        float nw = std::clamp(name_w + 22.0f, 64.0f, 184.0f);
+        float nw = std::clamp(name_w + 22.0f, 64.0f, 348.0f);
         float ny = floorf(box_y - nh + 2.0f);
         C2D_DrawRectSolid(nx + fg, ny, 0.82f, nw, nh,
                           withAlpha(C2D_Color32(12, 12, 14, 248), alpha));
@@ -1060,13 +1041,13 @@ void Renderer::drawNvl(const RenderState& st, float eye) {
     const bool peek_active = (st.peek_zh_held || st.peek_zh_toggled);
     bool show_en = (st.lang_mode != LangMode::ZH_ONLY) || (st.lang_mode == LangMode::ZH_ONLY && peek_active);
     bool show_zh = (st.lang_mode != LangMode::EN_ONLY) || (st.lang_mode == LangMode::EN_ONLY && peek_active);
-    const std::vector<int> en_px = (st.font_size == 1) ? std::vector<int>{16, 14, 12} : std::vector<int>{14, 12};
-    const std::vector<int> zh_px = (st.font_size == 1) ? std::vector<int>{16, 14, 12} : std::vector<int>{14, 12};
+    const std::vector<int> en_px = (st.font_size == 1) ? std::vector<int>{14} : std::vector<int>{12};
+    const std::vector<int> zh_px = (st.font_size == 1) ? std::vector<int>{14} : std::vector<int>{12};
     const int max_lines_per_entry = (show_en && show_zh) ? 5 : 8;
 
     bool has_spk = false;
     for (const auto& ln : st.nvl_lines) {
-        const std::string& spk = (st.lang_mode == LangMode::ZH_ONLY) ? ln.speaker_zh : ln.speaker_en;
+        const std::string& spk = speakerName(ln.speaker_en, ln.speaker_zh, st.lang_mode);
         if (!spk.empty()) { has_spk = true; break; }
     }
 
@@ -1087,9 +1068,10 @@ void Renderer::drawNvl(const RenderState& st, float eye) {
     for (int i = static_cast<int>(st.nvl_lines.size()) - 1; i >= 0; --i) {
         const NvlLine& ln = st.nvl_lines[i];
         NvlItem it;
-        it.spk = (st.lang_mode == LangMode::ZH_ONLY) ? ln.speaker_zh : ln.speaker_en;
+        it.spk = speakerName(ln.speaker_en, ln.speaker_zh, st.lang_mode);
         if (show_en) it.en = layoutText(ln.text_en, text_w, max_lines_per_entry, en_px);
         if (show_zh) it.zh = layoutText(ln.text_zh, text_w, max_lines_per_entry, zh_px);
+        if (i == int(st.nvl_lines.size())-1) pageText(it.en, it.zh, st.page, max_lines_per_entry, st.pages);
         it.h = it.en.height + it.zh.height + ((it.en.height > 0.0f && it.zh.height > 0.0f) ? 2.0f : 0.0f);
         float gap = items.empty() ? 0.0f : 8.0f;
         if (!items.empty() && total_h + gap + it.h > max_total_h) break;
@@ -1257,6 +1239,7 @@ void Renderer::drawTop(C3D_RenderTarget* target, const RenderState& st, const Ui
         case AppMode::Movie:
             if (st.video_player && st.video_player->isPlaying()) {
                 st.video_player->draw(1.0f);
+                subtitles_.draw(font_, st.video_player->elapsedMs(), st.lang_mode);
             } else {
                 font_.drawCentered(kTopW * 0.5f, 100.0f, font_.sizeIndex(16), ui(UI_CUTSCENE, st.lang_mode), COL_MUTED, 0.5f);
                 font_.drawCentered(kTopW * 0.5f, 126.0f, font_.sizeIndex(12), ui(UI_PRESS_A, st.lang_mode), COL_MUTED, 0.5f);
@@ -1425,7 +1408,7 @@ void Renderer::drawReader(const RenderState& st) {
     C2D_DrawRectSolid(0, 0, 0.20f, kBotW, 20.0f, C2D_Color32(10, 10, 12, 240));
     C2D_DrawRectSolid(0, 19.0f, 0.22f, kBotW, 1.0f, COL_LINE);
     const int si12 = font_.sizeIndex(12);
-    const std::string& spk = (st.lang_mode == LangMode::ZH_ONLY) ? st.speaker_zh : st.speaker_en;
+    const std::string& spk = speakerName(st.speaker_en, st.speaker_zh, st.lang_mode);
     font_.draw(10.0f, 3.0f, si12, spk.empty() ? st.current_chapter : spk, COL_AMBER, 0.30f);
     const char* lang = (st.lang_mode == LangMode::EN_ONLY) ? "EN"
                      : (st.lang_mode == LangMode::BILINGUAL ? "EN/ZH" : "ZH");
@@ -1434,13 +1417,14 @@ void Renderer::drawReader(const RenderState& st) {
     const bool peek_active = (st.peek_zh_held || st.peek_zh_toggled);
     bool show_en = (st.lang_mode != LangMode::ZH_ONLY) || (st.lang_mode == LangMode::ZH_ONLY && peek_active);
     bool show_zh = (st.lang_mode != LangMode::EN_ONLY) || (st.lang_mode == LangMode::EN_ONLY && peek_active);
-    const std::vector<int> en_px = (st.font_size == 1) ? std::vector<int>{16, 14, 12} : std::vector<int>{14, 12};
-    const std::vector<int> zh_px = (st.font_size == 1) ? std::vector<int>{16, 14, 12} : std::vector<int>{14, 12};
+    const std::vector<int> en_px = (st.font_size == 1) ? std::vector<int>{14} : std::vector<int>{12};
+    const std::vector<int> zh_px = (st.font_size == 1) ? std::vector<int>{14} : std::vector<int>{12};
     TextBlock en, zh;
     std::string en_text, zh_text;
     revealTruncate(st, en_text, zh_text);
     if (show_en) en = layoutText(en_text, kBotW - 24.0f, 6, en_px);
     if (show_zh) zh = layoutText(zh_text, kBotW - 24.0f, 6, zh_px);
+    pageText(en, zh, st.page, show_en && show_zh ? 4 : 8, st.pages);
     C2D_DrawRectSolid(0, 20.0f, 0.25f, kBotW, 186.0f, C2D_Color32(8, 8, 10, 246));
     regions_.push_back({0, 20.0f, kBotW, 186.0f, TA_NEXT});
 
@@ -1485,7 +1469,7 @@ void Renderer::drawBacklog(const RenderState& st, const std::vector<BilingualLin
     const bool show_zh = (st.lang_mode != LangMode::EN_ONLY);
     for (int i = start; i >= 0 && y < 212.0f; --i) {
         const BilingualLine& ln = backlog[i];
-        const std::string& spk = (st.lang_mode == LangMode::ZH_ONLY) ? ln.speaker_zh : ln.speaker_en;
+        const std::string& spk = speakerName(ln.speaker_en, ln.speaker_zh, st.lang_mode);
         float h = spk.empty() ? 0.0f : font_.lineHeight(si);
         TextBlock en, zh;
         if (show_en && !ln.text_en.empty()) {
@@ -1795,8 +1779,8 @@ void Renderer::drawSystemMenu(const RenderState& st, const UiState& ui_state, co
         const std::string& fmt = ui(ui_state.confirm_kind == 2 ? UI_CONFIRM_DELETE : UI_CONFIRM_OVERWRITE, st.lang_mode);
         snprintf(msg, sizeof(msg), fmt.c_str(), ui_state.confirm_slot);
         font_.drawCentered(kBotW * 0.5f, 92.0f, si, msg, COL_WHITE, 0.48f);
-        drawButton(54.0f, 124.0f, 92.0f, 26.0f, "[A] OK", "", true, true, TA_MENU_OK);
-        drawButton(174.0f, 124.0f, 92.0f, 26.0f, "[B] Back", "", false, true, TA_MENU_BACK);
+        drawButton(54.0f, 124.0f, 92.0f, 26.0f, ui(UI_ACCEPT, st.lang_mode), "", true, true, TA_MENU_OK);
+        drawButton(174.0f, 124.0f, 92.0f, 26.0f, ui(UI_BACK, st.lang_mode), "", false, true, TA_MENU_BACK);
     }
 }
 
@@ -1847,8 +1831,8 @@ void Renderer::drawTitleBottom(const UiState& ui_state, const RenderState& st, c
             const std::string& fmt = ui(UI_CONFIRM_DELETE, st.lang_mode);
             snprintf(msg, sizeof(msg), fmt.c_str(), ui_state.confirm_slot);
             font_.drawCentered(kBotW * 0.5f, 92.0f, si, msg, COL_WHITE, 0.48f);
-            drawButton(54.0f, 124.0f, 92.0f, 26.0f, "[A] OK", "", true, true, TA_MENU_OK);
-            drawButton(174.0f, 124.0f, 92.0f, 26.0f, "[B] Back", "", false, true, TA_MENU_BACK);
+            drawButton(54.0f, 124.0f, 92.0f, 26.0f, ui(UI_ACCEPT, st.lang_mode), "", true, true, TA_MENU_OK);
+            drawButton(174.0f, 124.0f, 92.0f, 26.0f, ui(UI_BACK, st.lang_mode), "", false, true, TA_MENU_BACK);
         }
         return;
     }

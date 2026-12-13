@@ -109,6 +109,7 @@ def prepare_romfs_win() -> Path:
         if not d.is_dir() or not any(d.iterdir()):
             raise RuntimeError(f"[CIA-WIN FAIL] Missing or empty baked_romfs/{req_dir}: {d}")
 
+    _sync_file(baked / "intro_subs.zsub", romfs / "intro_subs.zsub")
     _sync_file(baked / "script.zbin", romfs / "script.zbin")
     if (baked / "tex_info.bin").exists():
         _sync_file(baked / "tex_info.bin", romfs / "tex_info.bin")
@@ -323,7 +324,7 @@ def verify_cia_exheader(cia_path: Path) -> None:
     romfs = ncch[romfs_off_m * 0x200 : (romfs_off_m + romfs_sz_m) * 0x200]
     romfs_files = _parse_romfs_files(romfs)
 
-    for req_file in ("script.zbin", "font/font.bin"):
+    for req_file in ("script.zbin", "font/font.bin", "intro_subs.zsub", "strings_en.zstr", "strings_zh.zstr", "tex_info.bin"):
         if romfs_files.get(req_file, 0) <= 0:
             raise RuntimeError(f"[CIA-WIN ROMFS FAIL] Missing or empty '{req_file}' inside CIA RomFS")
 

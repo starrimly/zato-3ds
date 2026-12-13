@@ -119,6 +119,8 @@ def collect_charset() -> set:
             if ord(ch) >= 0x20:
                 cps.add(ord(ch))
 
+    for _, _, en, zh in json.loads((TRANS.parent / "assets_native/intro_subs.json").read_text(encoding="utf-8"))["cues"]:
+        add_text(en + zh)
     zh_path = TRANS / "zh_cn.json"
     if zh_path.exists():
         data = json.loads(zh_path.read_text(encoding="utf-8"))

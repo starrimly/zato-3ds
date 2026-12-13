@@ -78,6 +78,7 @@ struct Layer {
     uint32_t  anim = 0xFFFFFFFF; // animation id (0xFFFFFFFF = static)
     uint16_t  anim_frame = 0;
     float     anim_t     = 0.0f;
+    bool shaking = false;
     uint8_t actor = 0; // derived from tex_info, never serialized
     LayerKind kind = LayerKind::Full;
     uint8_t   pos  = 0;          // 0=center 1=left 2=right

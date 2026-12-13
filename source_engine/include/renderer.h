@@ -1,6 +1,7 @@
 #pragma once
 #include "zato_types.h"
 #include "font.h"
+#include "op_subtitles.h"
 #include "hardware_profile.h"
 #include "string_table.h"
 #include <citro2d.h>
@@ -143,6 +144,8 @@ struct RenderState {
 
     // Typewriter reveal (S2-T02b): say_seq bumps on each new line; reveal_chars
     // counts revealed UTF-8 characters (45 chars/sec); reveal_done gates input.
+    size_t page = 0;
+    mutable size_t pages = 1; // measured by the active screen layout
     uint32_t    say_seq = 0;
     float       reveal_chars = 0.0f;
     bool        reveal_done = true;
@@ -232,6 +235,28 @@ struct TextBlock {
     float line_h = 0.0f;
     float height = 0.0f;
 };
+
+inline void pageText(TextBlock& en, TextBlock& zh, size_t page, size_t capacity, size_t& pages) {
+    pages = 1;
+    for (auto* b : {&en, &zh}) {
+        pages = std::max(pages, (b->lines.size()+capacity-1) / capacity);
+    }
+    const size_t start = std::min(page, pages - 1) * capacity;
+    for (auto* b : {&en, &zh}) {
+        size_t first = std::min(start, b->lines.size());
+        size_t last = std::min(first + capacity, b->lines.size());
+        b->lines.erase(b->lines.begin()+last, b->lines.end());
+        b->lines.erase(b->lines.begin(), b->lines.begin()+first);
+        b->height = b->lines.size() * b->line_h;
+    }
+}
+
+inline std::string speakerName(const std::string& en, const std::string& zh, LangMode lang) {
+    if (lang == LangMode::ZH_ONLY || en.empty()) return zh;
+    if (lang == LangMode::EN_ONLY || zh.empty() || en == zh) return en;
+    auto bare = [](const std::string& s) { return s.front() == '[' && s.back() == ']' ? s.substr(1,s.size()-2) : s; };
+    return bare(zh) + " / " + bare(en);
+}
 
 struct Particle {
     float   x, y, vx, vy, size, alpha;
@@ -348,6 +373,7 @@ private:
     TextBlock layoutText(const std::string& text, float max_w, int max_lines, const std::vector<int>& px);
     struct DialogueLayoutCache {
         bool valid = false;
+        size_t page = 0, pages = 1;
         uint32_t say_seq = 0;
         uint32_t en_chars = 0;
         uint32_t zh_chars = 0;
@@ -391,6 +417,7 @@ private:
     const StringTable* lines_en_ = nullptr;
     const StringTable* lines_zh_ = nullptr;
     FontAtlas     font_;
+    OpSubtitles subtitles_;
 
     C3D_RenderTarget* top_left_  = nullptr;
     C3D_RenderTarget* top_right_ = nullptr;

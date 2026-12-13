@@ -183,7 +183,8 @@ NAMED_TEXTURES = [
 ]
 
 RE_PLAY = re.compile(r'^play\s+(music|sound)\s+"([^"]+)"(?:\s+.*)?$', re.IGNORECASE)
-RE_FADE = re.compile(r'fade(?:in|out)\s+([0-9.]+)', re.IGNORECASE)
+RE_FADE_IN = re.compile(r'fadein\s+([0-9.]+)', re.IGNORECASE)
+RE_FADE = re.compile(r'fadeout\s+([0-9.]+)', re.IGNORECASE)
 RE_PAUSE = re.compile(r'^pause(?:\s*\(?\s*([0-9.]+)\s*\)?)?$', re.IGNORECASE)
 RE_PY_PAUSE = re.compile(r'renpy\.pause\s*\(?\s*([0-9.]+)', re.IGNORECASE)
 RE_PY_MOVIE = re.compile(r"renpy\.movie_cutscene\(\s*['\"]([^'\"]+)['\"]", re.IGNORECASE)
@@ -194,7 +195,7 @@ RE_NW_TAG = re.compile(r'\{\s*nw\s*\}', re.IGNORECASE)
 RE_EXTEND_NEWLINE = re.compile(r'[ \t]*\n')
 # Only these three tags survive compilation; the VM's typewriter understands
 # exactly this format. Everything else from Ren'Py is presentation markup.
-RE_RUNTIME_TAG = re.compile(r'\{(?:w=[0-9]+\.[0-9]+|cps=[0-9]+|/cps)\}')
+RE_RUNTIME_TAG = re.compile(r'\{(?:w=[0-9]+\.[0-9]+|cps=[0-9]+|/cps|/?[bi]|size=[+-]?\d+|color=#[a-fA-F0-9]{3,6}|/size|/color)\}')
 
 # Placeholders protect Ren'Py escaped literals while tags are stripped.
 _ESC_LBRACE = "\x01"
@@ -205,6 +206,8 @@ _ESC_PERCENT = "\x03"
 def _normalize_tag_body(body: str) -> str:
     """Return a canonical runtime tag, or '' when the tag must be dropped."""
     body = body.strip()
+    if re.fullmatch(r"/?[bi]|size=[+-]?\d+|color=#[a-fA-F0-9]{3,6}|/size|/color", body):
+        return "{" + body + "}"
     m = RE_WAIT_TAG.fullmatch(body)
     if m:
         try:
@@ -255,8 +258,7 @@ def _core_normalize(s: str) -> str:
 def normalize_renpy_text(s: str, is_extend: bool = False) -> str:
     """Clean one dialogue line for the baked .zstr table.
 
-    Keeps only {w=...}, {cps=...} and {/cps}; strips {nw}, {fast}, style
-    tags and any unknown/malformed tag. For `extend`, drops the leading
+    Keeps timing and style tags. Drops {nw}, {fast} and malformed tags. For `extend`, drops the leading
     separator space (or the first newline, which the VM re-inserts via
     F_SAY_NEWLINE) while preserving newlines inside the text.
     """
@@ -447,6 +449,20 @@ def main() -> None:
     zh_path = trans_dir / "zh_cn.json"
     zh_by_id = json.loads(zh_path.read_text(encoding="utf-8")) if zh_path.exists() else {}
 
+    track = json.loads((ROOT / "assets_native/intro_subs.json").read_text(encoding="utf-8"))
+    binary = bytearray(b"ZSUB")
+    end = 0
+    for start, stop, en, zh in track["cues"]:
+        if not end <= start < stop:
+            raise ValueError("Subtitle overlap")
+        end = stop
+        binary += struct.pack("<II", *(round(n * 1000 / track["fps"]) for n in (start, stop)))
+        for line in (en, zh):
+            data = line.encode()
+            binary += struct.pack("B", len(data)) + data
+    if len(binary) >= 4096:
+        raise ValueError("OP track exceeds budget")
+    (out_dir / "intro_subs.zsub").write_bytes(binary)
     tex_index = json.loads((out_dir / "tex_index.json").read_text(encoding="utf-8"))
     tex_items = tex_index["items"]
     tex_by_tag = dict(tex_index["by_tag"])
@@ -710,7 +726,7 @@ def main() -> None:
                     if len(body) >= 2 and body[0] == '"' and body[-1] == '"':
                         body = body[1:-1]
                     shown = normalize_renpy_text(body.replace("\\n", "\n"))
-                    zh_overlay = OVERLAY_ZH.get(shown, "")
+                    zh_overlay = OVERLAY_ZH.get(re.sub(r"\{[^}]*\}", "", shown), "")
                     if zh_overlay:
                         translated_count += 1
                     else:
@@ -721,13 +737,14 @@ def main() -> None:
                     continue
                 nt = norm_tag(raw_tag)
                 at_list = [a.lower() for a in op.get("at", [])]
+                shake = 16 if "shaking" in at_list else 0
                 pos = 0
                 if "left" in at_list:
                     pos = 1
                 elif "right" in at_list:
                     pos = 2
                 if nt in anim_by_name:
-                    emit(OP_SHOW, F_IMG_ANIM | F_IMG_FULL, pos, anim_by_name[nt], tag_id(nt))
+                    emit(OP_SHOW, F_IMG_ANIM | F_IMG_FULL | shake, pos, anim_by_name[nt], tag_id(nt))
                     continue
                 tid = resolve_tex(raw_tag)
                 if tid == 0xFFFFFFFF:
@@ -735,7 +752,7 @@ def main() -> None:
                     continue
                 k = tex_kind(tid)
                 flags = F_IMG_FULL if k == KIND_FULL else (F_IMG_SPRITE if k == KIND_SPRITE else 0)
-                emit(OP_SHOW, flags, pos, tid, tag_id(nt))
+                emit(OP_SHOW, flags | shake, pos, tid, tag_id(nt))
 
             elif kind == "hide":
                 tag = op.get("image", "").lower().strip()
@@ -748,7 +765,7 @@ def main() -> None:
                     emit(OP_HIDE, 0, 0, 0, tag_id(nt))
 
             elif kind == "with":
-                expr = op.get("expr", "").lower()
+                expr = "".join(op.get("expr", "").lower().split())
                 num = re.search(r'([0-9.]+)', expr)
                 if "dissolve" in expr:
                     ms = int(float(num.group(1)) * 1000) if num else 500
@@ -794,8 +811,8 @@ def main() -> None:
                     aid = snd_by_rel.get(apath, 0xFFFFFFFF)
                     if aid == 0xFFFFFFFF:
                         missing_snd.add(apath)
-                    m_f = RE_FADE.search(txt)
-                    fade_ms = int(float(m_f.group(1)) * 1000) if m_f else 500
+                    m_f = RE_FADE_IN.search(txt)
+                    fade_ms = int(float(m_f.group(1)) * 1000) if m_f else 0
                     if chan == "music":
                         emit(OP_PLAY_MUSIC, F_MUSIC_LOOP, 0, aid, fade_ms)
                     else:

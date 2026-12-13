@@ -591,6 +591,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
         case zato::AppMode::Movie: {
             if (video_player.isPlaying()) {
                 // T05: original intro OP video.
+                if (kDown & KEY_L) st.lang_mode = static_cast<zato::LangMode>((int(st.lang_mode) + 1) % 3);
                 video_player.update();
                 bool skip = (kDown & (KEY_A | KEY_B | KEY_START | KEY_SELECT)) ||
                             touch_act == zato::TA_MOVIE_SKIP || (kDown & KEY_TOUCH);

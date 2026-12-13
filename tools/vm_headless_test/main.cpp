@@ -30,14 +30,6 @@ void AudioEngine::setSoundVolume(float v) { sound_vol_ = v; }
 void AudioEngine::onSuspend() {}
 void AudioEngine::onResume() {}
 
-size_t utf8CharCount(const std::string& s) {
-    size_t n = 0;
-    for (unsigned char c : s) {
-        if ((c & 0xC0) != 0x80) ++n;
-    }
-    return n;
-}
-
 void Renderer::setWideMode(bool) {}
 void Renderer::applyConfig(const RenderState&) {}
 void Renderer::preloadTextureAsync(uint32_t) {}
@@ -104,6 +96,18 @@ int main(int argc, char** argv) {
     check(font.measure("中", si) > 0 && font.measure("\U0002FFFF", si) == font.measure("?", si)
           && font.measure("?", si) > 0, "CJK fallback");
     font.draw(0, 0, si, "中\U0002FFFF", 0xffffffff, 0);
+    check(font.measure("{b}中{/b}", si) == font.measure("中", si), "style width");
+    check(zato::utf8Prefix("{i}甲乙{/i}", 1) == "{i}甲", "tag-safe prefix");
+    std::vector<std::string> lines;
+    font.wrap("{i}甲乙丙丁戊己庚辛壬癸{/i}", si, 25, lines);
+    size_t total = 0, pages = 1;
+    for (size_t i=0; i<pages; ++i) {
+        zato::TextBlock block, empty;
+        block.lines = lines;
+        zato::pageText(block, empty, i, 2, pages);
+        for (auto& line : block.lines) total += zato::utf8CharCount(line);
+    }
+    check(total == 10 && pages > 1, "styled pages retain all characters");
     bool adv = false, nvl = false, centered = false, school = false, cafe = false;
     std::vector<bool> visited(chapters.size());
 
