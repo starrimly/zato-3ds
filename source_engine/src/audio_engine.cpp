@@ -196,7 +196,7 @@ bool isSfxSlotDone(AudioBackendKind backend, const SfxSlot& slot) {
 }
 
 // Free slot first; when all allocated slots are busy, steal the oldest (FIFO/LRU).
-SfxSlot* acquireSfxSlot(AudioBackendKind backend) {
+SfxSlot* acquireSfxSlot(AudioBackendKind backend, bool steal) {
     for (SfxSlot& slot : g_sfx) {
         if (!slot.linear_mem || slot.ch < 0) continue;
         if (!slot.playing) return &slot;
@@ -206,6 +206,7 @@ SfxSlot* acquireSfxSlot(AudioBackendKind backend) {
             return &slot;
         }
     }
+    if (!steal) return nullptr;
     SfxSlot* oldest = nullptr;
     for (SfxSlot& slot : g_sfx) {
         if (!slot.linear_mem || slot.ch < 0) continue;
@@ -764,55 +765,68 @@ void AudioEngine::stopMusic(uint32_t fade_ms) {
     stop_pending_ = true;
 }
 
-void AudioEngine::playSound(uint32_t audio_id) {
+void AudioEngine::playSound(uint32_t audio_id, float gain) {
     if (!initialized_ || audio_id >= manifest_.size() || sfx_slot_count_ <= 0) return;
 
-    FILE* f = fopen(manifest_[audio_id].c_str(), "rb");
-    if (!f) return;
-
+    const bool ui = gain < 1.f;
+    SfxSlot* slot = acquireSfxSlot(backend_, !ui);
+    if (!slot || !slot->linear_mem || slot->ch < 0) return;
+    struct Clip { uint32_t id = kNoTex; WavInfo wav{}; std::vector<int16_t> pcm; };
+    static Clip clips[3]; // button, pop and kb. Cache before CSND mono conversion.
+    Clip* clip = nullptr;
+    if (ui) for (auto& c : clips) {
+        if (c.id == audio_id || c.id == kNoTex) { clip = &c; break; }
+    }
     WavInfo wi;
-    if (!parseWav(f, wi) || wi.channels == 0 || wi.channels > 2) {
-        fclose(f);
-        return;
-    }
-    fseek(f, wi.data_offset, SEEK_SET);
-
-    SfxSlot* slot = acquireSfxSlot(backend_);
-    if (!slot || !slot->linear_mem || slot->ch < 0) {
-        fclose(f);
-        return;
-    }
-
     size_t total_frames = 0;
-    if (wi.format_tag == 0x0011) {
-        if (wi.channels != 2 || wi.block_align < 8) {
+    if (clip && clip->id == audio_id) {
+        wi = clip->wav;
+        total_frames = clip->pcm.size() / wi.channels;
+        memcpy(slot->linear_mem, clip->pcm.data(), clip->pcm.size()*sizeof(int16_t));
+    } else {
+        FILE* f = fopen(manifest_[audio_id].c_str(), "rb");
+        if (!f) return;
+        if (!parseWav(f, wi) || wi.channels == 0 || wi.channels > 2) {
             fclose(f);
             return;
         }
-        std::vector<uint8_t> blk(wi.block_align);
-        uint32_t consumed = 0;
-        while (consumed + wi.block_align <= wi.data_size && total_frames + 1024 <= SFX_MAX_SAMPLES) {
-            if (fread(blk.data(), 1, wi.block_align, f) < wi.block_align) break;
-            consumed += wi.block_align;
-            size_t frames = decodeStereoImaBlock(
-                blk.data(), wi.block_align,
-                slot->linear_mem + total_frames * 2, SFX_MAX_SAMPLES - total_frames);
-            if (frames == 0) break;
-            total_frames += frames;
+        fseek(f, wi.data_offset, SEEK_SET);
+        if (wi.format_tag == 0x0011) {
+            if (wi.channels != 2 || wi.block_align < 8) {
+                fclose(f);
+                return;
+            }
+            std::vector<uint8_t> blk(wi.block_align);
+            uint32_t consumed = 0;
+            while (consumed + wi.block_align <= wi.data_size && total_frames + 1024 <= SFX_MAX_SAMPLES) {
+                if (fread(blk.data(), 1, wi.block_align, f) < wi.block_align) break;
+                consumed += wi.block_align;
+                size_t frames = decodeStereoImaBlock(
+                    blk.data(), wi.block_align,
+                    slot->linear_mem + total_frames * 2, SFX_MAX_SAMPLES - total_frames);
+                if (frames == 0) break;
+                total_frames += frames;
+            }
+        } else {
+            size_t to_read = std::min<size_t>(wi.data_size, SFX_SLOT_BYTES);
+            size_t got = fread(slot->linear_mem, 1, to_read, f);
+            total_frames = got / (static_cast<size_t>(wi.channels) * sizeof(int16_t));
         }
-    } else {
-        size_t to_read = std::min<size_t>(wi.data_size, SFX_SLOT_BYTES);
-        size_t got = fread(slot->linear_mem, 1, to_read, f);
-        total_frames = got / (static_cast<size_t>(wi.channels) * sizeof(int16_t));
-    }
-    fclose(f);
+        fclose(f);
 
-    if (total_frames == 0) {
-        resetSfxSlot(*slot);
-        return;
-    }
+        if (total_frames == 0) {
+            resetSfxSlot(*slot);
+            return;
+        }
 
+        if (clip) {
+            clip->id = audio_id;
+            clip->wav = wi;
+            clip->pcm.assign(slot->linear_mem, slot->linear_mem + total_frames*wi.channels);
+        }
+    }
     resetSfxSlot(*slot);
+    slot->gain = std::clamp(gain, 0.f, 1.f);
     if (backend_ == AudioBackendKind::Ndsp) {
         ndspChnSetRate(slot->ch, static_cast<float>(wi.sample_rate));
         ndspChnSetFormat(slot->ch, wi.channels == 2 ? NDSP_FORMAT_STEREO_PCM16 : NDSP_FORMAT_MONO_PCM16);

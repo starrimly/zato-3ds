@@ -40,7 +40,7 @@ public:
 
     bool playMusic(uint32_t audio_id, uint32_t fade_ms = 500, bool loop = true);
     void stopMusic(uint32_t fade_ms = 500);
-    void playSound(uint32_t audio_id);
+    void playSound(uint32_t audio_id, float gain = 1.f);
     void stopSound(uint32_t fade_ms = 0);
 
     void setMusicVolume(float vol);

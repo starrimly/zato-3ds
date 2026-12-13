@@ -292,8 +292,8 @@ def bake_logo() -> tuple[Image.Image, Image.Image]:
 
     out = []
     for img, size, pad, halo_gain, halo_radius in (
-        (title, TEXTURES["banner_logo"], 0.045, 0.50, 4.0),
-        (sub, TEXTURES["banner_subtitle"], 0.02, 0.38, 2.0),
+        (title, TEXTURES["banner_logo"], 0.045, 0.18, 1.8),
+        (sub, TEXTURES["banner_subtitle"], 0.02, 0.12, 1.0),
     ):
         a = np.asarray(fit(img, size, pad)).astype(np.float32) / 255.0
         a = np.clip((a - 0.06) / 0.88, 0.0, 1.0)          # tighten the worn edges
@@ -302,7 +302,7 @@ def bake_logo() -> tuple[Image.Image, Image.Image]:
         ).astype(np.float32) / 255.0
         halo = np.clip(halo * halo_gain * 1.6, 0.0, 0.62)
         red = np.array(SOVIET_RED, dtype=np.float32) / 255.0
-        white = np.array([1.0, 1.0, 1.0], dtype=np.float32)
+        white = np.array([230, 226, 216], dtype=np.float32) / 255.0
         alpha = a + halo * (1.0 - a)
         rgb = (white * a[..., None] + red * (halo * (1.0 - a))[..., None]) / np.maximum(alpha[..., None], 1e-4)
         rgba = np.concatenate([np.clip(rgb, 0, 1), alpha[..., None]], axis=2)

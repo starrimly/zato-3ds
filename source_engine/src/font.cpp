@@ -425,8 +425,8 @@ void FontAtlas::wrap(const std::string& utf8, int size_idx, float max_w, std::ve
 void FontAtlas::drawInternal(float x, float y, int size_idx, const std::string& utf8, uint32_t color, float depth, bool italic) {
     if (!ok()) return;
     // Integer pixel alignment: snap to whole pixels to kill sub-pixel blur.
-    x = floorf(x + 0.5f);
-    y = floorf(y + 0.5f);
+    x = roundf(x);
+    y = roundf(y);
     C2D_ImageTint tint;
     C2D_PlainImageTint(&tint, color, 1.0f);
 
@@ -481,7 +481,7 @@ void FontAtlas::drawInternal(float x, float y, int size_idx, const std::string& 
             img.subtex = &subtex_[gd - glyphs_.data()];
             // Integer pixel alignment for pen as well: snap once per glyph so
             // every blit lands on a whole physical pixel.
-            float pen_i = floorf(pen + 0.5f);
+            float pen_i = roundf(pen);
             float dx, dy;
             float sx_g, sy_g;
             if (use_wide) {

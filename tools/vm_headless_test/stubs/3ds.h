@@ -36,3 +36,13 @@ inline Result CFGU_GetSystemModel(u8* out) { if (out) *out = CFG_MODEL_N3DSXL; r
 inline u64 osGetTime() { return 0; }
 inline u64 svcGetSystemTick() { return 0; }
 inline void svcOutputDebugString(const char*, int) {}
+
+using Thread = void*;
+struct LightLock {};
+struct LightEvent {};
+inline void gfxInitDefault() {}
+inline void gfxExit() {}
+inline void gfxSet3D(bool) {}
+inline void gfxSetWide(bool) {}
+inline void gspWaitForVBlank() {}
+inline float osGet3DSliderState() { return 1; }

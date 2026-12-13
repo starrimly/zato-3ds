@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
   "version": "3.0.0",
-  "generated_at_utc": "2026-12-13T14:03:37Z",
+  "generated_at_utc": "2026-12-13T14:14:30Z",
   "codebase": {
     "cpp_files": 20,
-    "cpp_lines": 8717,
+    "cpp_lines": 8832,
     "python_files": 20,
-    "python_lines": 6511,
-    "total_lines": 15228
+    "python_lines": 6523,
+    "total_lines": 15355
   },
   "script": {
     "zbin_version": 2,
@@ -27,7 +27,7 @@
   "assets": {
     "tex_t3x_count": 528,
     "wide_800x240_tex_count": 209,
-    "tex_t3x_bytes": 15335740,
+    "tex_t3x_bytes": 15415924,
     "snd_wav_count": 84,
     "snd_wav_bytes": 117849430,
     "thumb_t3x_count": 46,
@@ -41,13 +41,13 @@
     "font_bin_bytes": 319818
   },
   "artifacts": {
-    "sha256": "f369b1114e7834d2d22e320925735020f3e253f55382194b322115140f6d6ad2",
-    "cia_bytes": 164504512,
-    "cia_mib": 156.88,
-    "3dsx_bytes": 163299372,
-    "3dsx_mib": 155.73,
-    "elf_bytes": 709184,
-    "banner_bytes": 122928,
+    "sha256": "8acb7c831f99c0c33edb82990819e07402b91c64108937138eca28cefc0c0b2b",
+    "cia_bytes": 164606912,
+    "cia_mib": 156.98,
+    "3dsx_bytes": 163384924,
+    "3dsx_mib": 155.82,
+    "elf_bytes": 717376,
+    "banner_bytes": 141280,
     "banner_within_256k": true
   },
   "gates": {

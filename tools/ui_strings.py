@@ -115,8 +115,8 @@ UI_STRINGS = [
     ("style_archive", "SOVIET ARCHIVE", "苏联档案副屏"),
     ("style_grid", "QUICK GRID", "快捷面板"),
     ("opt_font_size", "TEXT SIZE", "文字大小"),
-    ("font_std", "STANDARD (14px)", "标准 (14px)"),
-    ("font_large", "LARGE (16px)", "大字 (16px)"),
+    ("font_std", "STANDARD (12px)", "标准 (12px)"),
+    ("font_large", "LARGE (14px)", "大字 (14px)"),
     ("opt_depth", "3D DEPTH", "3D 景深强度"),
     ("depth_soft", "SOFT (0.6x)", "柔和 (0.6x)"),
     ("depth_std", "STANDARD (1.0x)", "标准 (1.0x)"),
@@ -149,6 +149,14 @@ UI_STRINGS = [
     ("hint_load_ops", "A:Load  Y:Delete  B:Back", "A:读档  Y:删除  B:返回"),
     ("accept", "[A] OK", "[A] 确认"),
     ("back", "[B] Back", "[B] 返回"),
+    ("cinema", "Presentation", "演出"),
+    ("keyclick", "Typewriter", "打字声"),
+    ("vignette", "Vignette", "暗角"),
+    ("focus", "Speaker light", "说话人高亮"),
+    ("clean", "Original", "纯净原版"),
+    ("film", "Cinema", "电影增强"),
+    ("on", "On", "开"),
+    ("off", "Off", "关"),
 ]
 
 UI_INDEX = {k: i for i, (k, _en, _zh) in enumerate(UI_STRINGS)}

@@ -89,13 +89,13 @@ def main() -> None:
     if src_bgm:
         cmd = [
             "ffmpeg", "-y", "-v", "error",
-            "-ss", "0", "-t", "2.4", "-i", str(src_bgm),
-            "-af", "afade=t=in:st=0:d=0.20,afade=t=out:st=1.95:d=0.45",
+            "-ss", "0", "-t", "3.0", "-i", str(src_bgm),
+            "-af", "afade=t=in:st=0:d=0.20,afade=t=out:st=2.35:d=0.65",
             "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le",
             str(banner_wav),
         ]
         subprocess.run(cmd, check=True)
-        print(f"[BANNER] Audio (2.4s 16kHz mono) -> {banner_wav} (from {src_bgm.name})")
+        print(f"[BANNER] Audio (3s 16kHz mono) -> {banner_wav} (from {src_bgm.name})")
 
     # 4. RSF is maintained solely at assets_native/zato.rsf (never overwritten here).
     print("[banner_assets] RSF is maintained solely at assets_native/zato.rsf (skipped generation).")

@@ -199,7 +199,8 @@ struct RenderState {
     float   stereo_depth = 1.0f;
     // v2.0 UI & quality preferences (persisted in settings.bin v3).
     uint8_t bottom_style = 0; // 0 = Soviet Archive Sub-screen (default), 1 = Quick Grid
-    uint8_t font_size    = 0; // 0 = Standard (14px), 1 = Large (16px)
+    uint8_t font_size    = 0; // 0 = 12px, 1 = 14px
+    bool cinema = true, keyclick = false, vignette = true, focus = true;
     uint8_t text_speed   = 0; // 0 = Standard (45cps), 1 = Slow (25cps), 2 = Fast (90cps), 3 = Instant (0)
     uint8_t depth_level  = 1; // 0 = Soft (0.6x), 1 = Standard (1.0x), 2 = Deep (1.35x)
 
@@ -278,12 +279,12 @@ public:
     // Settings list layout constants (bottom screen, 6 rows, clear of the
     // 34..56 top bar; T05 fixed values).
     static constexpr int   kTitleItemCount = 7; // 0 NEW,1 CONT,2 LOAD,3 GALLERY,4 SETTINGS,5 CREDITS,6 EXIT
-    // 12 rows: lang, dock, style, font, speed, depth, screen, BGM, SFX, auto, replay OP, diagnostics
-    static constexpr int   kSettingsItemCount = 12;
+    // Presentation switches precede the final replay and diagnostics actions.
+    static constexpr int   kSettingsItemCount = 16;
     static constexpr int   kSettingsVisibleRows = 8;
-    static constexpr float kSettingsStartY = 42.0f;
+    static constexpr float kSettingsStartY = 44.0f;
     static constexpr float kSettingsRowH = 20.0f;
-    static constexpr float kSettingsBoxH = 18.0f;
+    static constexpr float kSettingsBoxH = 20.0f;
 
     // Two full black frame round-trips: flushes both buffers of every target
     // so boot / mode switches never show stale double-buffer residue (T06a).
@@ -343,7 +344,14 @@ private:
     void drawScene(const Scene& sc, float alpha, float x_off, float y_off, float eye,
                    float frame_h = 0.0f, LangMode lang_mode = LangMode::EN_ONLY,
                    float base_depth = 0.10f);
-    void drawSnow(float eye);
+    void drawSnow(float eye, bool behind = false);
+    int previous_page_ = -1;
+    uint64_t page_since_ = 0, title_since_ = 0, cursor_since_ = 0;
+    float fade_ = 0, cursor_ = 0, cursor_start_ = 0, title_age_ = 0;
+    int cursor_goal_ = -1;
+    const Scene* current_scene_ = nullptr;
+    char speaker_ = 0;
+    bool cinema_ = true, focus_ = true;
     void drawTextBox(const RenderState& st, float eye);
     void drawNvl(const RenderState& st, float eye);
     void drawDate(const RenderState& st, float eye);

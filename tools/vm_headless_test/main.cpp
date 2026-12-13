@@ -1,5 +1,6 @@
 #include "audio_engine.h"
 #include "renderer.h"
+#include "video_player.h"
 #include "script_vm.h"
 #include "string_table.h"
 #include <cstdlib>
@@ -12,7 +13,7 @@ namespace fs = std::filesystem;
 
 namespace zato {
 
-// ---- Stubs for AudioEngine, FontAtlas, Renderer ----
+// Audio and video devices are absent in the host test.
 bool AudioEngine::init() { return true; }
 void AudioEngine::shutdown() {}
 void AudioEngine::update() {}
@@ -23,30 +24,14 @@ const std::string& AudioEngine::trackName(uint32_t id) const {
 }
 bool AudioEngine::playMusic(uint32_t id, uint32_t, bool) { current_bgm_ = id; return true; }
 void AudioEngine::stopMusic(uint32_t) { current_bgm_ = kNoTex; }
-void AudioEngine::playSound(uint32_t) {}
+void AudioEngine::playSound(uint32_t, float) {}
 void AudioEngine::stopSound(uint32_t) {}
 void AudioEngine::setMusicVolume(float v) { music_vol_ = v; }
 void AudioEngine::setSoundVolume(float v) { sound_vol_ = v; }
 void AudioEngine::onSuspend() {}
 void AudioEngine::onResume() {}
 
-void Renderer::setWideMode(bool) {}
-void Renderer::applyConfig(const RenderState&) {}
-void Renderer::preloadTextureAsync(uint32_t) {}
-void Renderer::clearUnusedTextures(const std::vector<uint32_t>&) {}
-void Renderer::setNamedTexture(const std::string& name, uint32_t id) { named_[name] = id; }
-uint32_t Renderer::namedTexture(const std::string& name) const {
-    auto it = named_.find(name);
-    return it != named_.end() ? it->second : kNoTex;
-}
-void Renderer::setManifests(std::vector<std::string> tex, std::vector<std::string> thumb) {
-    tex_manifest_ = std::move(tex);
-    thumb_manifest_ = std::move(thumb);
-}
-void Renderer::setLineTables(const StringTable* en, const StringTable* zh) {
-    lines_en_ = en;
-    lines_zh_ = zh;
-}
+void VideoPlayer::draw(float) {}
 
 } // namespace zato
 
@@ -108,6 +93,15 @@ int main(int argc, char** argv) {
         for (auto& line : block.lines) total += zato::utf8CharCount(line);
     }
     check(total == 10 && pages > 1, "styled pages retain all characters");
+    check(renderer.init(&ui, zato::HardwareProfile{}), "host renderer");
+    zato::UiState screen;
+    screen.mode = zato::AppMode::Game;
+    auto render = [&] {
+        renderer.renderFrame(vm.state(), screen, vm.backlog(), chapters, nullptr, &gallery);
+        check(draw_count > 0 && draw_count <= 8192, "Citro2D draw budget");
+    };
+    vm.state().lang_mode = zato::LangMode::BILINGUAL;
+    size_t page_count = 0;
     bool adv = false, nvl = false, centered = false, school = false, cafe = false;
     std::vector<bool> visited(chapters.size());
 
@@ -141,12 +135,16 @@ int main(int argc, char** argv) {
                 int visible = 0, hidden = 0;
                 for (const auto& l : st.cur.layers) if (l.actor == actor)
                     (st.cur.obscured(l) ? hidden : visible)++;
+                render();
+                check(portrait_draws >= 2 && min_opacity > .99f, "stereo stage opacity");
                 check(visible == 1 && hidden >= 1, "one opaque expression per actor");
                 return true;
             };
             if (st.text_en.find("even remember taking it") != std::string::npos) school = expression('g');
             if (st.text_en.find("They only had one left") != std::string::npos) cafe = expression('m');
             if (!vm.state().reveal_done) vm.finishReveal();
+            render();
+            page_count += st.pages > 1;
             vm.advance();
         }
         ++steps;
@@ -157,6 +155,9 @@ int main(int argc, char** argv) {
     check(vm.pc() <= n_inst, "vm.pc() <= n_inst");
 
     printf("adv=%d nvl=%d centered=%d school=%d cafe=%d\n", adv,nvl,centered,school,cafe);
+    printf("[GATE2] paginated waits=%zu\n", page_count);
+    check(page_count > 0, "long bilingual dialogue");
+    renderer.shutdown();
     check(adv && nvl && centered, "ADV, unnamed NVL and centered SAY reached");
     check(school && cafe, "ep1_00818 + ep2d1_02621 reached");
     for (bool seen : visited) check(seen, "chapter reachable from start");
@@ -230,11 +231,16 @@ int main(int argc, char** argv) {
     vm.state().bottom_style = 1;
     vm.state().font_size = 1;
     vm.state().depth_level = 2;
+    vm.state().keyclick = true;
+    vm.state().cinema = false;
     check(vm.saveSettings(), "vm.saveSettings()");
     vm.state().bottom_style = 0;
     vm.state().font_size = 0;
     vm.state().depth_level = 0;
+    vm.state().cinema = true;
+    vm.state().keyclick = false;
     check(vm.loadSettings(), "vm.loadSettings()");
+    check(!vm.state().cinema && vm.state().keyclick, "presentation settings");
     check(vm.state().bottom_style == 1, "vm.state().bottom_style == 1");
     check(vm.state().font_size == 1, "vm.state().font_size == 1");
     check(vm.state().depth_level == 2, "vm.state().depth_level == 2");

@@ -130,6 +130,14 @@ enum UiStr : int {
     UI_HINT_LOAD_OPS = 124,
     UI_ACCEPT = 125,
     UI_BACK = 126,
-    UI_COUNT = 127
+    UI_CINEMA = 127,
+    UI_KEYCLICK = 128,
+    UI_VIGNETTE = 129,
+    UI_FOCUS = 130,
+    UI_CLEAN = 131,
+    UI_FILM = 132,
+    UI_ON = 133,
+    UI_OFF = 134,
+    UI_COUNT = 135
 };
 } // namespace zato

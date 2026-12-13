@@ -114,7 +114,10 @@ void applySettingsCursor(zato::RenderState& st, zato::AudioEngine& audio,
     } else if (st.menu_cursor == 9) {
         constexpr float kAutoMin = 0.2f, kAutoMax = 5.0f;
         st.auto_delay = std::clamp(st.auto_delay + dir * 0.1f, kAutoMin, kAutoMax);
-    }
+    } else if (st.menu_cursor == 10) st.cinema = !st.cinema;
+    else if (st.menu_cursor == 11) st.keyclick = !st.keyclick;
+    else if (st.menu_cursor == 12) st.vignette = !st.vignette;
+    else if (st.menu_cursor == 13) st.focus = !st.focus;
     vm.saveSettings();
 }
 
@@ -259,6 +262,12 @@ int main(int /*argc*/, char* /*argv*/[]) {
     int   frame_hist_n = 0;
     int   frame_hist_idx = 0;
 
+    const auto button = vm.findAudioBySubstring("/button_mp3");
+    const auto confirm = vm.findAudioBySubstring("/pop_mp3");
+    const auto key = vm.findAudioBySubstring("/kb_mp3");
+    uint32_t prev_seq = 0;
+    size_t prev_chars = 0;
+    u64 prev_click = 0;
     u64 last_tick = svcGetSystemTick();
     uint32_t frame_counter = 0;
 
@@ -351,6 +360,10 @@ int main(int /*argc*/, char* /*argv*/[]) {
             touch_act = renderer.hitTest(tp.px, tp.py);
         }
 
+        if (st.cinema && (ui.mode == zato::AppMode::Title || ui.mode == zato::AppMode::Gallery || st.show_menu)) {
+            if ((kDown & (KEY_A | KEY_B | KEY_START)) || touch_act != zato::TA_NONE) audio.playSound(confirm, .35f);
+            else if (kDown & (KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT)) audio.playSound(button, .35f);
+        }
         switch (ui.mode) {
         case zato::AppMode::Splash: {
             ui.splash_t += dt;
@@ -948,6 +961,23 @@ int main(int /*argc*/, char* /*argv*/[]) {
         // B-04: strictly gate vm.update(dt) to active gameplay (never run in Splash/Movie/Title/menus).
         if (ui.mode == zato::AppMode::Game && !st.show_menu && !st.show_backlog) {
             vm.update(dt);
+            const bool zh = st.lang_mode == zato::LangMode::ZH_ONLY;
+            const size_t chars = size_t(zh ? st.reveal_zh_chars : st.reveal_en_chars);
+            if (st.keyclick && st.cinema && !st.reveal_done && !st.fast_skip && prev_seq == st.say_seq &&
+                chars == prev_chars + 1 && now_tick - prev_click >= u64(SYSCLOCK_ARM11 * .045)) {
+                std::vector<uint32_t> cp;
+                zato::utf8Decode(zato::utf8Prefix(zh ? st.text_zh : st.text_en, chars), cp);
+                if (!cp.empty()) {
+                    uint32_t ch = cp.back();
+                    if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') ||
+                        (ch >= 0x4e00 && ch <= 0x9fff) || (ch >= 0x410 && ch <= 0x44f)) {
+                        audio.playSound(key, .22f);
+                        prev_click = now_tick;
+                    }
+                }
+            }
+            prev_seq = st.say_seq;
+            prev_chars = chars;
         }
         audio.update();
         renderer.updateParticles(dt, st.snow_mask);

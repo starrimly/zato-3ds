@@ -334,6 +334,10 @@ bool ScriptVM::loadSettings() {
         state_.font_size = static_cast<uint8_t>(std::min<uint32_t>(sf.font_size, 1));
         state_.depth_level = static_cast<uint8_t>(std::min<uint32_t>(sf.depth_level, 2));
         state_.text_speed = static_cast<uint8_t>(std::min<uint32_t>(sf.text_speed, 3));
+        state_.cinema = !(sf.pad & 1);
+        state_.keyclick = sf.pad & 2;
+        state_.vignette = !(sf.pad & 4);
+        state_.focus = !(sf.pad & 8);
         state_.music_vol = clampf(sf.music_vol, 0.0f, 1.0f, 0.85f);
         state_.sound_vol = clampf(sf.sound_vol, 0.0f, 1.0f, 1.00f);
         state_.auto_delay = clampf(sf.auto_delay, 0.2f, 5.0f, 2.2f);
@@ -379,6 +383,7 @@ bool ScriptVM::saveSettings() const {
     sf.bottom_style = std::min<uint8_t>(state_.bottom_style, 1);
     sf.font_size = std::min<uint8_t>(state_.font_size, 1);
     sf.depth_level = std::min<uint8_t>(state_.depth_level, 2);
+    sf.pad = (!state_.cinema) | (state_.keyclick << 1) | (!state_.vignette << 2) | (!state_.focus << 3);
     sf.text_speed = std::min<uint8_t>(state_.text_speed, 3);
     sf.music_vol = std::clamp(state_.music_vol, 0.0f, 1.0f);
     sf.sound_vol = std::clamp(state_.sound_vol, 0.0f, 1.0f);

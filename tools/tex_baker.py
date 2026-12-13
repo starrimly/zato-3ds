@@ -98,6 +98,10 @@ def bake_single(src: Path, dst_png: Path, dst_t3s: Path, max_w: int, max_h: int,
 
         if (new_w, new_h) != (orig_w, orig_h):
             im = im.resize((new_w, new_h), Image.Resampling.LANCZOS)
+            opacity = im.getchannel("A") if alpha else None
+            im = im.convert("RGB").filter(ImageFilter.UnsharpMask(radius=.68, percent=38, threshold=4))
+            if opacity is not None:
+                im.putalpha(opacity)
 
         dst_png.parent.mkdir(parents=True, exist_ok=True)
         im.save(dst_png, format="PNG", optimize=True)

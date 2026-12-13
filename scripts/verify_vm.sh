@@ -10,8 +10,9 @@ set +e
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
     g++ -std=c++17 -O2 -DNDEBUG -pthread -Itools/vm_headless_test/stubs -Isource_engine/include \
-        tools/vm_headless_test/main.cpp source_engine/src/{script_vm,string_table,util,font}.cpp -o "$tmp/test"
+        tools/vm_headless_test/main.cpp source_engine/src/{script_vm,string_table,util,font,renderer,op_subtitles}.cpp -o "$tmp/test"
     cd "$tmp"
+    ln -s "$root/baked_romfs" romfs:
     ./test "$root/baked_romfs"
     ./test "$root/baked_romfs" cold
 ) >"$log" 2>&1
