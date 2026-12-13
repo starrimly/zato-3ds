@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Generate de-AI-ified Soviet film archive promo banner from real build_metrics.json & Steam art."""
+"""Generate Soviet film archive promo banner from real build_metrics.json & Steam art."""
 import json
+import os
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
@@ -11,12 +12,12 @@ METRICS = json.loads((ROOT / "docs" / "build_metrics.json").read_text(encoding="
 def load_font(size: int, cjk: bool = False):
     candidates = (
         [
-            r"C:\Windows\Fonts\SourceHanSansCN-Medium.otf",
-            r"C:\Windows\Fonts\NotoSansSC-VF.ttf",
-            r"C:\Windows\Fonts\msyh.ttc",
+            str(Path(os.getenv("WINDIR", "")) / "Fonts" / "SourceHanSansCN-Medium.otf"),
+            str(Path(os.getenv("WINDIR", "")) / "Fonts" / "NotoSansSC-VF.ttf"),
+            str(Path(os.getenv("WINDIR", "")) / "Fonts" / "msyh.ttc"),
         ]
         if cjk
-        else [str(ROOT / "raw_steam_assets" / "cour.ttf"), r"C:\Windows\Fonts\consola.ttf"]
+        else [str(ROOT / "raw_steam_assets" / "cour.ttf"), str(Path(os.getenv("WINDIR", "")) / "Fonts" / "consola.ttf")]
     )
     for p in candidates:
         if Path(p).exists():

@@ -1,143 +1,78 @@
-<h1 align="center">Z.A.T.O. // 3DS</h1>
+# Z.A.T.O. for Nintendo 3DS
 
-<p align="center">
-  <sub>
-    An unofficial native C++17 engine for <i>Z.A.T.O. // I Love the World and Everything In It</i><br>
-    on Nintendo 3DS / 2DS (Old &amp; New 3DS Enhanced). No Ren'Py runtime and no emulator.
-  </sub>
-</p>
+[简体中文](README.zh-CN.md) · [Download v3.0.0](https://github.com/starrimly/zato-3ds/releases/tag/v3.0.0) · [Play the original](https://store.steampowered.com/app/4122860/)
 
-<p align="center">
-  <strong>English</strong> |
-  <a href="README.zh-CN.md">简体中文</a>
-</p>
+An unofficial C++17 port of FERRY’s *Z.A.T.O. // I Love the World and Everything In It*.
+Read in English, Simplified Chinese or both. The upper screen stages the story. The lower screen
+shows script progress, the current track and the date. Its five bars simulate a cassette meter.
 
-<p align="center">
-  <img alt="Platform: All 6 3DS/2DS Models" src="https://img.shields.io/badge/Platform-Old%20%26%20New%203DS%2F2DS-A33A3A?style=flat-square">
-  <img alt="Engine: C++17 and libctru" src="https://img.shields.io/badge/Engine-C%2B%2B17%20%26%20libctru-335C81?style=flat-square">
-  <img alt="Version: v2.2.0" src="https://img.shields.io/badge/Release-v2.2.0-E8D47A?style=flat-square">
-  <a href="LICENSE"><img alt="License: MIT (code only)" src="https://img.shields.io/badge/License-MIT%20%28Code%20Only%29-2F6B4F?style=flat-square"></a>
-</p>
+## On the console
 
-<p align="center"><img src="docs/assets/promo.png" alt="Z.A.T.O. running on a New Nintendo 3DS" width="92%"></p>
+- Press **L** during the opening to change subtitles. The original lettering stays in the video.
+- Press **A** to finish a line, turn a page or continue. Hold **Right** to skip or **Left** to rewind.
+  **X** opens the log, **Y** toggles auto play and **START** opens the menu.
+- In dialogue, **L** changes language. **SELECT** moves the reading panel between screens.
+  Choose the original presentation or turn on the film effects in Settings.
+- Each manual save page holds six slots. On a Load screen, **X** reads the chapter save.
+  Back up `/3ds/zato-3ds/` on the SD card before upgrading.
+- In the title gallery, press **A** to zoom an unlocked picture and use the Circle Pad to pan.
 
-## About
+See the [release notes](docs/RELEASE_v3.0.0.md) for the classroom and café portrait fix and the two recitations.
 
-*Z.A.T.O. // I Love the World and Everything In It* is a free visual novel on Steam (AppID [4122860](https://store.steampowered.com/app/4122860/)). The engine runs on a New Nintendo 3DS using game data extracted from your own copy. It is written from scratch in C++17 on top of libctru, Citro2D, Citro3D, NDSP and libjpeg. Ren'Py is not used on the console.
+## Build and verify
 
-A Python toolchain does the conversion on the PC. It compiles the game script into `.zbin` bytecode, builds aligned `.zstr` string tables, bakes textures to `.t3x` and encodes audio to IMA-ADPCM. The 3DS only reads the baked formats, so the runtime does no script parsing or asset conversion.
+Set `$env:ZATO_GAME` to your Steam copy’s `game` folder. Use Windows PowerShell, Python 3.10 or newer,
+FFmpeg and FFprobe, Docker Desktop with `devkitpro/devkitarm:latest`, and Source Han Sans CN
+Medium (or set `ZATO_CJK_FONT`). Put the pycgfx converter containing `main.py` under
+`build/pycgfx/` or set `PYCGFX_DIR`. Install its dependencies in `build/pycgfx_venv`
+or the active Python environment. The build uses Linux bannertool and Windows makerom.
 
-## Build metrics
+```powershell
+python -m pip install pillow numpy fonttools requests
+python tools/fetch_cia_tools.py
+python tools/rpa_unpack.py --steam-game-dir "$env:ZATO_GAME"
+python tools/rpyc_extract.py
+.\scripts\build_all.ps1
+```
+
+To rerun a check after building, use the commands below from the repository root.
+
+| Check | Command | Evidence |
+| --- | --- | --- |
+| Chinese table | `python tools/translate_zh.py --validate` | Missing keys, names, punctuation, mixed text and tags |
+| Gate 1 | `python scripts/pack_cia_win.py` | `dist/gate1.log` with ExHeader, banner, icon and RomFS checks |
+| Gate 2 | `.\scripts\verify_vm.ps1` | `dist/gate2.log` with a full VM walk and a fresh process reading saves |
+| Refresh reports | `python tools/emit_metrics.py` | Both JSON files, this block and `dist/SHA256SUMS.txt` |
+| Compare files | `python tools/verify_release.py` | CIA digest and size against reports, README and logs |
+
+Gate 2 compiles the VM, text and rendering code with host substitutes for device calls.
+It checks both dialogue scenes and page turns. Pixel output, stereo separation, sound and sleep
+recovery require a 3DS. [Engine notes](docs/ENGINE_V3.md) describe the regressions.
+
+## Release file
 
 <!-- metrics -->
 11,951 dialogue entries · 11,975 total strings · 528 textures · 3 A8 pages · 141,280 B banner
 
-zato-3ds.cia · 162,309,056 B · SHA256 `10528afaa040a617669dca6f45f460b3ecfa0e12971f97510b1cfc67113e6d70`
+zato-3ds.cia · 162,309,056 B · SHA256 `626b02a703d0cf9d742335d99235b61540d6319579c764ee07195875365e7d53`
 <!-- /metrics -->
 
-## Rendering and hardware
+Compare `Get-FileHash .\zato-3ds.cia -Algorithm SHA256` with `SHA256SUMS.txt` before installation.
+The [build report](docs/build_metrics.json) separates dialogue and narration from all script strings.
+The A8 font pages occupy 3 MiB at their uncompressed dimensions. This excludes the rest of the game.
 
-- **All 6 3DS/2DS Models**: Runtime `HardwareProfile` (`APT_CheckNew3DS` + `CFGU_GetSystemModel`) enables `804 MHz` + L2 + 40-slot/20 MiB texture cache on New 3DS/XL/New 2DS XL, and `Compact` 16-slot/8 MiB cache + `libjpeg` 1/2 IDCT video decoding on Old 3DS/XL/2DS.
-- **True 800×240 Wide Mode & 4-Layer 3D**: 96 full-screen backgrounds/CGs are baked at physical `800×240` ETC1 for 1:1 subpixel sharpness in 2D wide mode (and hardware 2× supersampling in 400×240 3D mode). Raising the 3D slider drives 4 adjustable parallax layers (`+3.5 / +0.6 / -1.2..+2.2 / -2.2 × depth_strength`) across gameplay, title screen, and gallery.
-- **Soviet Analog Film UI**: Built from 23 Steam-original GUI assets with 9-slice scaling, luminance-keyed seals, flood-dewhite CRT cassette save slots (`Save v3` with CRC32 & enum validation), an Archive Sub-screen (default), optional Quick Grid, and a pure Bottom-Screen Reader.
-
-## Audio and video
-
-- **Zero-Mute Dual Backend**: Tries `ndspInit()` first; if `sdmc:/3ds/dspfirm.cdc` is absent, automatically falls back to native `csndInit()` with tiered linear heap allocation so audio works out-of-the-box on every console.
-- **58s Opening Video**: Baseline JPEG sequence decoded by `libjpeg` (full `400×240` on New 3DS, `1/2 IDCT` `200×120` on Old 3DS) synchronized to the 24 kHz IMA-ADPCM audio master clock.
-
-## Reading and controls
-
-The lower screen is a touch panel for language, subtitle position, quick save/load, auto-play, backlog and the system menu. The main button bindings are below.
-
-| Input | Action |
-| --- | --- |
-| `L` | Cycle language: EN → EN+ZH → ZH |
-| Hold `R` | Show the Chinese line while held |
-| `Select` | Toggle subtitle position: top-screen subtitles or lower-screen text with a clean top image |
-| `A` | Advance; completes the current text reveal first |
-| `B` | Hide the interface |
-| `X` | Backlog |
-| `Y` | Auto-play |
-| `ZL` / `ZR` | Quick save / quick load |
-| `Start` | System menu (save slots, chapter jump, gallery, settings) |
-| `D-Left / D-Right` (or Circle Pad) | Step rollback / advance (skips transitions & pauses); hold for fast-rewind / fast-forward |
-| `Start` + `Select` | Exit to the HOME Menu or Homebrew Launcher |
-
-The English lines are produced locally from the Steam data and are not committed. The repository includes a community Simplified Chinese table with 11,951 lines in `translations/zh_cn.json`; it is applied during the build, not downloaded at runtime. Language changes take effect immediately and are saved with the game settings.
-
-## Build from Source
-
-This repository contains the engine and tools only. It does **not** include any of the original game's art, audio, video or English script (prebuilt `.cia` packages are published on the GitHub Releases page). To build from source, you need the free Steam release (AppID `4122860`).
-
-### Requirements
-
-- Windows 10/11 with PowerShell. `pack_cia_win.py` uses the native Windows `makerom.exe`.
-- Python 3 with Pillow, NumPy and requests. `ffmpeg` must be on `PATH` for audio and video baking.
-- Docker Desktop with the `devkitpro/devkitarm:latest` image.
-- A copy of the game obtained through Steam.
-
-### Steps
-
-1. Install the game with Steam and locate its `game` directory.
-2. Unpack the `.rpa` archives and extract the script IR into the ignored `raw_steam_assets/` directory:
-
-   ```powershell
-   python .\tools\rpa_unpack.py --steam-game-dir "D:\Steam\steamapps\common\Z.A.T.O.  I Love the World and Everything In It\game"
-   python .\tools\rpyc_extract.py
-   ```
-
-3. Bake the assets, compile the engine and package the build:
-
-   ```powershell
-   .\scripts\build_all.ps1
-   ```
-
-`build_all.ps1` bakes textures, script, banner and audio, runs the devkitARM container, then calls `scripts/pack_cia_win.py`. The results are written to `dist/` as `zato-3ds.cia` and `zato-3ds.3dsx`.
-
-The container step can also be run on its own. Adjust the Docker path if it differs on your machine:
-
-```powershell
-& "C:\Program Files\Docker\Docker\resources\bin\docker.exe" run --rm -v "${PWD}:/work" devkitpro/devkitarm:latest bash -lc "sed -i 's/\r$//' /work/scripts/docker_build_3ds.sh && bash /work/scripts/docker_build_3ds.sh"
-python .\scripts\pack_cia_win.py
-```
-
-CIA packing has to run on Windows because `makerom.exe` is a Windows binary. `pack_cia_win.py` fetches it if `tools/win_bin/makerom.exe` is missing and checks the finished ExHeader.
-
-For installation, copy the `.3dsx` to `/3ds/zato-3ds/` on the SD card and start it from the Homebrew Launcher, or install the `.cia` with FBI.
-
-## Repository layout
-
-```text
-source_engine/   C++17 engine, Makefile and generated UI string header
-tools/           offline bakers for RPA/RPYC, textures, script, audio, video and banner
-scripts/         build_all.ps1, container build, CIA packaging and ftpd deployment
-translations/    community zh_cn.json; en.json is generated locally and ignored
-assets_native/   banner/icon sources and zato.rsf; generated files are ignored
-docs/            architecture notes, audit reports and the promo image
-```
-
-Build output under `dist/`, the local `release/` directory, `translations/en.json` and generated `assets_native/` files are ignored by Git. `assets_native/zato.rsf` stays tracked.
-
-## Notes
-
-- New 3DS / New 3DS XL is the primary target. The 800×240 wide mode and stereo parallax rely on the 3D parallax barrier.
-- On 2DS / New 2DS XL (no parallax barrier), the engine falls back to 400×240 and disables wide and 3D output.
-- Menus, the gallery and the save screen are rebuilt for the two 3DS screens; the Ren'Py UI is not reproduced pixel for pixel.
-- The port has no network features.
-
-## Copyright & Disclaimer
-
-- All artwork, music, script and intellectual property in *Z.A.T.O. // I Love the World and Everything In It* belong to the original author, **FERRY // NOPANAMAMAN**.
-- This project is a third-party, unofficial technical port by **starrim**. It is intended for Nintendo 3DS homebrew development study and technical exchange only. Commercial use is strictly prohibited.
-- This repository's source tree does not distribute any copyrighted game assets; prebuilt `.cia` packages are published under GitHub Releases.
-- If a rights holder believes this project is inappropriate or infringing, please open an Issue or contact the author. The project will be changed or taken down promptly.
-
-The [MIT license](LICENSE) covers the original engine and toolchain source in this repository only. It grants no rights to the game's assets; see the exclusion note at the end of the license.
+**Hardware measurements.** An earlier New 3DS XL log has seven opening-scene samples.
+The median was 59.6 FPS and the largest recorded texture cache was 0.06 MiB.
+Run `python tools/frame_stats.py` to reproduce these figures from the [pre-v3 excerpt](docs/pre-v3-samples.csv).
+The new build still needs hardware measurements. Copy a fresh `/3ds/zato-3ds/audit_log.txt`
+from the SD card and run `python tools/frame_stats.py dist/audit_log.txt`.
 
 ## Credits
 
-- Original game, art, music and script: FERRY // NOPANAMAMAN.
-- Native engine, tooling and packaging: starrim.
-- Simplified Chinese translation: community contributors.
-- Built with devkitPro/devkitARM, libctru, Citro2D, Citro3D, NDSP and libjpeg.
+FERRY (Nopanamaman) created the original game. This community port is independent of the
+original team and Nintendo. Thanks to the Chinese translation community and the players who
+photographed the affected scenes. 感谢 Gemini Neon。
+
+The port code is available under the [MIT license](LICENSE).
+See [third-party notices](THIRD_PARTY.md) for the music, voice, typefaces and libraries.
+The original script, art and recordings belong to their respective owners.

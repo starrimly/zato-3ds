@@ -264,7 +264,7 @@ def main() -> None:
         gui_index = {"count": len(items), "items": items}
         (args.out_dir / "gui_index.json").write_text(
             json.dumps(gui_index, indent=2, ensure_ascii=False), encoding="utf-8")
-        print(f"[GUI STAGE DONE] {len(items)}/8 GUI textures staged in {stage_dir} "
+        print(f"[GUI STAGE DONE] {len(items)} GUI textures staged in {stage_dir} "
               f"(RGBA8888, ready for tex3ds)")
         return
 
@@ -303,9 +303,9 @@ def main() -> None:
     (args.out_dir / "tex_index.json").write_text(json.dumps(index, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"[TEX STAGE DONE] {index['count']} textures staged in {stage_dir} (ETC1/ETC1A4 ready for tex3ds)")
 
-    # Full bake also refreshes the persistent GUI UI sheets (same 8 textures).
+    # Full bake also refreshes the GUI sheets.
     gui_items = bake_gui(args.raw_dir, stage_dir)
-    print(f"[GUI STAGE DONE] {len(gui_items)}/8 GUI textures staged in {stage_dir} (RGBA8888)")
+    print(f"[GUI STAGE DONE] {len(gui_items)} GUI textures staged in {stage_dir} (RGBA8888)")
 
     # ---- CG gallery thumbnails -------------------------------------------
     thumb_dir = args.out_dir / "thumb_stage"

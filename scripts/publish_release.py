@@ -2,6 +2,7 @@
 import hashlib
 import json
 import subprocess
+import sys
 from pathlib import Path
 import requests
 
@@ -26,6 +27,11 @@ def get_github_token() -> str:
 
 
 def main() -> None:
+    subprocess.run([sys.executable, "tools/verify_release.py"], cwd=ROOT, check=True)
+    def rev(ref):
+        return subprocess.check_output(["git", "rev-parse", ref], cwd=ROOT, text=True).strip()
+    if rev("HEAD") != rev(TAG + "^{commit}"):
+        raise RuntimeError("Checkout and tag differ")
     token = get_github_token()
     headers = {
         "Authorization": f"Bearer {token}",
@@ -44,22 +50,42 @@ def main() -> None:
     api = f"https://api.github.com/repos/{OWNER}/{REPO}/releases"
     with requests.Session() as session:
         session.headers.update(headers)
-        resp = session.post(api, json={"tag_name": TAG, "name": f"Z.A.T.O. // 3DS {TAG}",
-                                      "body": body, "draft": True}, timeout=30)
+        # A failed upload leaves a private draft. Only resume our own recorded draft.
+        state = ROOT / f"dist/{TAG}.draft"
+        if state.exists():
+            release_id = int(state.read_text("ascii"))
+            resp = session.get(f"{api}/{release_id}", timeout=30)
+        else:
+            resp = session.post(api, json={"tag_name": TAG, "name": f"Z.A.T.O. // 3DS {TAG}",
+                                           "body": body, "draft": True}, timeout=30)
         resp.raise_for_status()
         release = resp.json()
+        if not release["draft"] or release["tag_name"] != TAG:
+            raise RuntimeError("Unexpected release state")
+        state.write_text(str(release["id"]), encoding="ascii")
+        existing = {a["name"]: a for a in release.get("assets", [])}
+        if existing.keys() - {a.name for a in assets}:
+            raise RuntimeError("Unexpected draft files")
         for asset in assets:
-            with asset.open("rb") as stream:
-                r = session.post(release["upload_url"].split("{")[0], params={"name": asset.name},
-                                 headers={"Content-Type": "application/octet-stream"}, data=stream, timeout=600)
-            r.raise_for_status()
-            info = r.json()
+            info = existing.get(asset.name)
+            if info and info["state"] == "starter" and not info["size"]:
+                session.delete(info["url"], timeout=30).raise_for_status()
+                info = None
+            if not info:
+                with asset.open("rb") as stream:
+                    r = session.post(release["upload_url"].split("{")[0], params={"name": asset.name},
+                                     headers={"Content-Type": "application/octet-stream"}, data=stream, timeout=600)
+                r.raise_for_status()
+                info = r.json()
             if (info["size"] != asset.stat().st_size or info["state"] != "uploaded" or
                     info.get("digest") != "sha256:" + hashlib.sha256(asset.read_bytes()).hexdigest()):
                 raise RuntimeError(asset.name)
             print(info["name"], info["size"], info["digest"])
-        resp = session.patch(release["url"], json={"draft": False}, timeout=30)
+        resp = session.patch(release["url"], json={"body": body, "draft": False}, timeout=30)
         resp.raise_for_status()
+        if resp.json()["draft"]:
+            raise RuntimeError("Release still private")
+        state.unlink()
         print(resp.json()["html_url"])
 
 

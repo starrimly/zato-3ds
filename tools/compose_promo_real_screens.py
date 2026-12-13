@@ -1,24 +1,23 @@
 #!/usr/bin/env python3
 """Composite 1:1 authentic Z.A.T.O. 3DS top & bottom in-game screens onto the white New 3DS XL Soviet promo."""
 import numpy as np
+import os
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 ROOT = Path(__file__).resolve().parent.parent
-BASE_PHOTO = Path(
-    r"C:\Users\starrim\.gemini\antigravity\brain\10819fe9-560c-4a63-a61e-252bf7634ddf\zato_3ds_promo_1796749987911.jpg"
-)
+BASE_PHOTO = Path(os.getenv("ZATO_BASE_PHOTO", ROOT / "build" / "base_photo.jpg"))
 
 
 def load_font(size: int, cjk: bool = False):
     candidates = (
         [
-            r"C:\Windows\Fonts\SourceHanSansCN-Medium.otf",
-            r"C:\Windows\Fonts\NotoSansSC-VF.ttf",
-            r"C:\Windows\Fonts\msyh.ttc",
+            str(Path(os.getenv("WINDIR", "")) / "Fonts" / "SourceHanSansCN-Medium.otf"),
+            str(Path(os.getenv("WINDIR", "")) / "Fonts" / "NotoSansSC-VF.ttf"),
+            str(Path(os.getenv("WINDIR", "")) / "Fonts" / "msyh.ttc"),
         ]
         if cjk
-        else [str(ROOT / "raw_steam_assets" / "cour.ttf"), r"C:\Windows\Fonts\consola.ttf"]
+        else [str(ROOT / "raw_steam_assets" / "cour.ttf"), str(Path(os.getenv("WINDIR", "")) / "Fonts" / "consola.ttf")]
     )
     for p in candidates:
         if Path(p).exists():

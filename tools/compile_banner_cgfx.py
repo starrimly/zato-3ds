@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import os
 import struct
 import sys
 from pathlib import Path
@@ -31,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def _locate_pycgfx() -> Path:
     candidates = [
         ROOT / "build" / "pycgfx",
-        Path("D:/Workspace/zato-3ds/build/pycgfx"),
+        Path(os.environ.get("PYCGFX_DIR", ROOT / "build" / "pycgfx")),
     ]
     for candidate in candidates:
         if (candidate / "main.py").is_file():
