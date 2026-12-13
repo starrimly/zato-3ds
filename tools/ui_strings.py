@@ -110,7 +110,7 @@ UI_STRINGS = [
     ("title_subtitle", "I Love the World and Everything In It", "我爱这世界及其万物"),
     ("first_lang_title", "SELECT DISPLAY LANGUAGE", "请选择显示语言"),
     ("first_lang_hint", "Press [L] anytime in-game to switch", "游戏中按 [L] 键可随时零延迟切换"),
-    ("first_lang_sample", "Did you know that our Sun is a very unusual star?", "你可知道，我们的太阳是一颗极为奇特的恒星？"),
+    ("first_lang_sample", "Did you know that our Sun is a very unusual star?", "你知道吗？太阳是颗很不寻常的星。"),
     ("opt_bottom_style", "BOTTOM PANEL", "下屏风格"),
     ("style_archive", "SOVIET ARCHIVE", "苏联档案副屏"),
     ("style_grid", "QUICK GRID", "快捷面板"),

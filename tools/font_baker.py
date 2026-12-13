@@ -135,6 +135,8 @@ def collect_charset() -> set:
         print("[font] warning: ui_strings not available:", e)
     try:
         import script_compiler
+        for _, zh in script_compiler.SPEAKER_MAP.values():
+            add_text(zh)
         for v in script_compiler.OVERLAY_ZH.values():
             add_text(v)
     except Exception:

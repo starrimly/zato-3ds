@@ -25,7 +25,9 @@ CHUNKS_DIR = TRANS_DIR / "chunks"
 GLOSSARY = {
     "Z.A.T.O.": "Z.A.T.O.（保密行政区）",
     "Vorkuta-5": "沃尔库塔-5",
-    "Asya": "阿西娅",
+    "Asya": "阿莎雅",
+    "Grachevskaya": "格拉切夫斯卡娅",
+    "Garin": "加林",
     "Ira": "伊拉",
     "Marina": "玛丽娜",
     "Vadim": "瓦季姆",
@@ -238,6 +240,35 @@ def cmd_fix_tags() -> None:
     )
 
 
+def language_errors(key, value):
+    plain = re.sub(r"\{[^}]*\}", "", value)
+    if re.search("阿西娅|阿莎(?!雅)|阿夏|格拉[乔契]夫斯卡娅|加琳|瓦迪姆|艾拉|玛琳娜|马丽娜|托莎|沃库塔", plain):
+        yield "names"
+    if re.search("派出所|玛丽arna", plain):
+        yield "typo"
+    if re.search("[A-Za-z]", plain.replace("维生素D", "").replace("X光", "")):
+        yield "latin"
+    if key in {"ep3_11913", "ep3_11914", "ep3_11915"} and re.fullmatch(r"[. -]+", plain):
+        plain = ""  # Morse signal
+    if re.search(r"""[.!?:;"'%,()\[\]*-]""", plain.replace("沃尔库塔-5", "")):
+        yield "punctuation"
+    stack = []
+    for tag in re.findall(r"\{([^}]+)\}", value):
+        name = tag.lstrip("/").split("=")[0]
+        if name not in {"size", "i", "b", "color"}:
+            continue
+        if tag.startswith("/"):
+            if not stack or stack.pop() != name:
+                yield "rich_text"
+                return
+        else:
+            if not re.fullmatch(r"i|b|size=[+-]?\d+|color=#[a-fA-F0-9]{3}(?:[a-fA-F0-9]{3})?", tag):
+                yield "rich_text"
+            stack.append(name)
+    if stack:
+        yield "rich_text"
+
+
 def cmd_validate() -> None:
     en = load_en()
     zh = load_zh()
@@ -272,10 +303,16 @@ def cmd_validate() -> None:
         if ("{nw}" in value) != ("{nw}" in en_by_id[key]["en"]):
             nw_mismatch.append((key, value))
 
+    errors = [(k, reason) for k, v in zh.items() if isinstance(v, str)
+              for reason in language_errors(k, v)]
+    for k, reason in errors[:30]:
+        print(k, reason, zh[k])
+    print("[ZH CHECK]", {name: sum(r == name for _, r in errors)
+                         for name in ("typo", "latin", "names", "punctuation", "rich_text")})
     en_count_bad = len(en) != EXPECTED_ENTRIES
     zh_count_bad = len(zh) != EXPECTED_ENTRIES
     failed = any([
-        en_count_bad, zh_count_bad, missing, extra, empty,
+        errors, en_count_bad, zh_count_bad, missing, extra, empty,
         unknown_all, unbalanced_all, orphan_all, malformed, nw_mismatch,
     ])
     print(

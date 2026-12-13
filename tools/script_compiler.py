@@ -99,7 +99,7 @@ SPEAKER_MAP = {
     "n":        ("", ""),
     "centered": ("", ""),
     "extend":   ("", ""),
-    "a":        ("[ASYA]", "[阿西娅]"),
+    "a":        ("[ASYA]", "[阿莎雅]"),
     "i":        ("[IRA]", "[伊拉]"),
     "m":        ("[MARINA]", "[玛丽娜]"),
     "g":        ("[VADIM]", "[瓦季姆]"),
@@ -151,9 +151,9 @@ DATE_STRINGS = {
 
 # Chinese translations for the on-screen `show text` overlays (keyed by English text).
 OVERLAY_ZH = {
-    "“Go home, Asya.”": "“回家吧，阿西娅。”",
+    "“Go home, Asya.”": "“回家吧，阿莎雅。”",
     "O damp black earth,\nDo not hold me so tenderly,\nDo not tear your snow-white attire,\nAnd sleep peacefully.\nI will scratch and I will beat,\nBut frost will still glimmer,\nAnd birds will still fly across the sky,\nAnd a pale dawn will still shine.":
-        "潮湿的黑土地，\n不要如此温柔地拥抱我，\n不要撕扯你雪白的衣裳，\n安睡吧。唯有我\n会抓挠，会挣扎，\n而寒霜仍会闪烁，\n飞鸟仍会掠过天空，\n苍白的黎明仍会照耀。",
+        "潮湿的黑土啊，\n别这样轻柔地抱我，\n别扯破你雪白的衣裳。\n安睡吧。只有我\n还要抓挠，还要捶打。\n任白霜闪烁，\n任飞鸟掠过长空，\n任苍白的晨曦照下来。",
     "[JAMMED SIGNAL C]": "[信号干扰 C]",
     "[JAMMED SIGNAL C: END]": "[信号干扰 C：结束]",
     "[JAMMED SIGNAL B]": "[信号干扰 B]",
@@ -161,11 +161,11 @@ OVERLAY_ZH = {
     "[JAMMED SIGNAL A]": "[信号干扰 A]",
     "[JAMMED SIGNAL A: END]": "[信号干扰 A：结束]",
     "Сырая чёрная земля,\nНе обнимай меня так нежно,\nНе рви наряд свой белоснежный,\nИ спи спокойно. Только я\nБуду царапаться и биться,\nА иней пусть себе искрится,\nИ пусть летят по небу птицы,\nИ светит бледная заря.":
-        "潮湿的黑土地，\n不要如此温柔地拥抱我，\n不要撕扯你雪白的衣裳，\n安睡吧。唯有我\n会抓挠，会挣扎，\n而寒霜仍会闪烁，\n飞鸟仍会掠过天空，\n苍白的黎明仍会照耀。",
+        "潮湿的黑土啊，\n别这样轻柔地抱我，\n别扯破你雪白的衣裳。\n安睡吧。只有我\n还要抓挠，还要捶打。\n任白霜闪烁，\n任飞鸟掠过长空，\n任苍白的晨曦照下来。",
     "Чёрный день разлился кляксой\nПо паркету, по плите.\nРаззадоренная масса \nМажет руки в темноте.\n\nСпички чиркают о фосфор,\nДым ложится на ладонь.\nВыгорает запах газа\nИ в ушах трещит огонь.\n\nКак тепло, светло и мило,\nХоть на коже холодок.\nЭто добрая картина,\nХоть висит наискосок.":
-        "漆黑的白昼化作墨渍，\n泼洒在地板与炉台。\n躁动的人群\n在黑暗中涂抹双手。\n\n火柴擦过磷面，\n烟雾落入掌心。\n煤气的气味燃尽，\n火焰在耳畔噼啪作响。\n\n多么温暖、明亮又惬意，\n尽管皮肤泛起阵阵寒意。\n这是一幅美好的画作，\n哪怕它正斜挂在墙上。",
+        "黑日子洇成一团墨，\n漫过拼花地板，漫过砖面。\n躁动的人群\n在暗处弄脏了手。\n\n火柴擦过磷皮，\n烟落在掌心。\n煤气味烧尽了，\n耳里是火的噼啪声。\n\n多暖，多亮，多可亲，\n哪怕皮肤上一阵凉。\n真是一幅好画，\n哪怕挂得歪了。",
     "A black day splattered\nOn the parquet, on the tiles.\nThe roused mass\nSoils its hands in darkness.\n\nMatches strike at the phosphorus,\nSmoke lays in my palm.\nThe smell of gas is burning out\nAnd fire crackles in my ears.\n\nIt’s so warm, bright and sweet,\nEven as a chill runs down my skin.\nIt’s a wholesome painting,\nEven if it hangs askew.":
-        "漆黑的白昼化作墨渍，\n泼洒在地板与炉台。\n躁动的人群\n在黑暗中涂抹双手。\n\n火柴擦过磷面，\n烟雾落入掌心。\n煤气的气味燃尽，\n火焰在耳畔噼啪作响。\n\n多么温暖、明亮又惬意，\n尽管皮肤泛起阵阵寒意。\n这是一幅美好的画作，\n哪怕它正斜挂在墙上。",
+        "黑日子洇成一团墨，\n漫过拼花地板，漫过砖面。\n躁动的人群\n在暗处弄脏了手。\n\n火柴擦过磷皮，\n烟落在掌心。\n煤气味烧尽了，\n耳里是火的噼啪声。\n\n多暖，多亮，多可亲，\n哪怕皮肤上一阵凉。\n真是一幅好画，\n哪怕挂得歪了。",
     "STORY, ART, GAME:\nFerry (Nopanamaman)": "剧本、美术、程序：\nFerry (Nopanamaman)",
     "ROYALTY-FREE MUSIC:\nAbstraction\nKirk Osamayo\nOleg Mazur\nJulia Felix\nWELC0MEИ0": "免版税音乐：\nAbstraction\nKirk Osamayo\nOleg Mazur\nJulia Felix\nWELC0MEИ0",
     "INTRO THEME:\nOut of Love (Instrumental Version) by SCENE\n\n\nCREDITS THEME:\nGolf by Jay Varton": "片头曲：\nOut of Love (Instrumental Version) — SCENE\n\n\n片尾曲：\nGolf — Jay Varton",

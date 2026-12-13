@@ -369,6 +369,7 @@ def verify_cia_exheader(cia_path: Path) -> None:
 
 
 def main() -> None:
+    subprocess.run([sys.executable, str(ROOT / "tools/translate_zh.py"), "--validate"], check=True)
     makerom = ensure_makerom_win()
     dist = ROOT / "dist"
     icon_smdh = dist / "icon.smdh"

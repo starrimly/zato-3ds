@@ -32,7 +32,7 @@ A Python toolchain does the conversion on the PC. It compiles the game script in
 <!-- metrics -->
 11,951 dialogue entries · 11,975 total strings · 528 textures · 5 A8 pages · 122,928 B banner
 
-zato-3ds.cia · 164,713,408 B · SHA256 `c944ec63b20d68cdcf0045c1cabd5de031e5fae3162d6f3520a9fe6160ad70c7`
+zato-3ds.cia · 164,701,120 B · SHA256 `95ca42840a32c6c93637ed3e710d856a0176b843433255bdd2445ccdefcbb6fd`
 <!-- /metrics -->
 
 ## Rendering and hardware
