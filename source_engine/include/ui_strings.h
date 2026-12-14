@@ -140,6 +140,9 @@ enum UiStr : int {
     UI_OFF = 134,
     UI_AUTO_LOAD = 135,
     UI_LOAD_KEYS = 136,
-    UI_COUNT = 137
+    UI_MOVIE_SUB = 137,
+    UI_MOVIE_SKIP = 138,
+    UI_FOLLOW = 139,
+    UI_COUNT = 140
 };
 } // namespace zato

@@ -47,7 +47,7 @@
 
 | 里程碑 | 核心交付物 | 验收标准 |
 | :--- | :--- | :--- |
-| **M0：立项与环境** | 初始化 `D:\Workspace\zato-3ds`、推送 GitHub 隐私仓库 `starrimly/zato-3ds`、完成 Steam RPA 全量解包分析与 3DS 编译链（devkitPro/Docker/WSL）就绪 | 隐私仓库可 `git push`；`arm-none-eabi-gcc` / `tex3ds` / `makerom` / `bannertool` 全部可用 |
+| **M0：立项与环境** | 初始化 `<repo-root>`、推送 GitHub 仓库 `starrimly/zato-3ds`、完成 Steam RPA 全量解包分析与 3DS 编译链（devkitPro/Docker/WSL）就绪 | 仓库可 `git push`；`arm-none-eabi-gcc` / `tex3ds` / `makerom` / `bannertool` 全部可用 |
 | **M1：PC 资产编译器** | `rpa_unpack.py`、`rpyc_extract.py`、`script_compiler.py`、`tex_baker.py`、`audio_baker.py`、`zh_cn.json` 翻译对齐表 | 16 个 `.rpyc` 100% 提取无报错；506 图全转 `.t3x`；81 音频（含 `heart.ogg`）全转 `.adp` 且波形校验通过 |
 | **M2：3DS 原生核心引擎** | C++17 引擎框架、`.zbin` 虚拟机、ETC1 异步预加载器、NDSP 流式音频 + APT 休眠钩子 | 实机 60 FPS 跑通 `ep1`；单帧渲染 < 8 ms；合盖休眠 30 秒开盖 0 欠载 |
 | **M3：双语与双屏 UX** | 800×240 宽屏渲染、EN / EN+ZH(上英下中) / ZH 一键切换、长按 R 查译、下屏触控控制台、Backlog、12 槽存档与 CG 画廊（`album`） | 切换语言延迟 < 16 ms（1 帧内）；中英文排版无截断/重叠；存档读写与章节跳转 100% 正常 |

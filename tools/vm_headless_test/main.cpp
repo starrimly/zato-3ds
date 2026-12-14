@@ -90,6 +90,14 @@ int main(int argc, char** argv) {
     check(font.measure("{b}中{/b}", si) == font.measure("中", si), "style width");
     check(zato::utf8Prefix("{i}甲乙{/i}", 1) == "{i}甲", "tag-safe prefix");
     std::vector<std::string> lines;
+    font.wrap("{i}one  tw{b}o{/b} three{/i}", si, font.measure("one t",si)+2, lines);
+    check(lines.size() == 3 && lines[1].find("{i}") != std::string::npos &&
+          lines[1].find("{b}") != std::string::npos && lines[1].find(' ') == std::string::npos &&
+          zato::utf8CharCount(lines[1]) == 3 && lines[2].find("three") != std::string::npos,
+          "rich word boundaries across tags");
+    font.wrap("{b}abcdefghij{/b}", si, font.measure("abc",si)+2, lines);
+    check(lines.size() == 4 && lines.back().find("{b}") != std::string::npos, "long word fallback");
+    puts("[GATE2] rich word wrap OK");
     font.wrap("{i}甲乙丙丁戊己庚辛壬癸{/i}", si, 25, lines);
     size_t total = 0, pages = 1;
     for (size_t i=0; i<pages; ++i) {
@@ -112,12 +120,51 @@ int main(int argc, char** argv) {
     bool adv = false, nvl = false, centered = false, school = false, cafe = false;
     std::vector<bool> visited(chapters.size());
 
+    screen.mode = zato::AppMode::Movie;
+    render();
+    check(renderer.hitTest(160,110) == zato::TA_NONE &&
+          renderer.hitTest(60,190) == zato::TA_MOVIE_SUB &&
+          renderer.hitTest(240,190) == zato::TA_MOVIE_SKIP, "opening touch isolation");
+    screen.mode = zato::AppMode::Title;
+    screen.has_save = false;
+    render();
+    check(renderer.hitTest(160,100) == zato::TA_NONE, "disabled continue");
+    screen.mode = zato::AppMode::Game;
+    vm.state().show_menu = true;
+    for (auto tab : {zato::MenuTab::SAVE, zato::MenuTab::LOAD, zato::MenuTab::CHAPTERS}) {
+        vm.state().menu_tab = tab;
+        render();
+        check(renderer.hitTest(25,196) == zato::TA_PREV_PAGE &&
+              renderer.hitTest(290,196) == zato::TA_NEXT_PAGE, "menu paging zones");
+    }
+    vm.state().menu_tab = zato::MenuTab::SETTINGS;
+    vm.state().menu_cursor = 8;
+    vm.state().cinema = false;
+    render();
+    check(renderer.hitTest(290,196) == zato::TA_NEXT_PAGE &&
+          renderer.hitTest(160,106) == zato::TA_NONE, "settings paging and disabled rows");
+    vm.state().cinema = true;
+    vm.state().menu_cursor = 0;
+    vm.state().menu_tab = zato::MenuTab::SAVE;
+    screen.confirm_kind = 2;
+    screen.confirm_slot = 1;
+    render();
+    check(renderer.hitTest(40,60) == zato::TA_NONE && renderer.hitTest(80,136) == zato::TA_MENU_OK,
+          "modal input isolation");
+    screen.confirm_kind = 0;
+    screen.confirm_slot = -1;
+    vm.state().show_menu = false;
+    for (const auto& item : gallery.entries)
+        check(item.thumb == item.tex && item.thumb < gallery.thumb_paths.size() &&
+              !gallery.thumb_paths[item.thumb].empty(), "gallery thumbnail mapping");
+    puts("[GATE2] opening, continue, menu touch zones and thumbnails OK");
+
     // 1. Verify chapter name is not hardcoded "PROLOGUE" (B-18)
     vm.restart();
     check(vm.state().current_chapter == chapters[0], "vm.state().current_chapter == chapters[0]");
     check(vm.state().current_chapter != "PROLOGUE", "vm.state().current_chapter != \"PROLOGUE\"");
 
-    // 2. Dry-run all 17,514 instructions from PC=0 to END_GAME
+    bool tested_nw = false;
     uint64_t steps = 0;
     const uint64_t max_steps = 250000;
     while (!vm.hasEnded() && steps < max_steps) {
@@ -156,11 +203,30 @@ int main(int argc, char** argv) {
             if (st.text_en.find("They only had one left") != std::string::npos) cafe = expression('m');
             if (!vm.state().reveal_done) vm.finishReveal();
             render();
+            if (!page_count && st.pages > 1 && !vm.isNoWait()) {
+                vm.state().page = 1;
+                vm.state().auto_play = true;
+                check(vm.previousPage() && !st.page && !st.auto_play && !vm.previousPage(), "manual page return");
+                puts("[GATE2] previous page, settings and modal isolation OK");
+            }
             page_count += st.pages > 1;
-            vm.advance();
+            if (!tested_nw && vm.isNoWait() && !vm.isTransitioning()) {
+                auto pc = vm.pc();
+                vm.state().page = 0;
+                vm.state().pages = 3;
+                for (size_t page=1; page<=2; ++page) {
+                    vm.update(.016f);
+                    check(vm.pc() == pc && st.page == page && vm.isNoWait(), "nw page");
+                }
+                vm.update(.016f);
+                check(vm.pc() != pc, "nw next instruction");
+                tested_nw = true;
+                puts("[GATE2] nw 3 pages OK");
+            } else vm.advance();
         }
         ++steps;
     }
+    check(tested_nw, "nw exercised");
     printf("[GATE2] Dry-run finished in %llu steps, ended=%d, final_pc=%u/%u\n",
            static_cast<unsigned long long>(steps), vm.hasEnded() ? 1 : 0, vm.pc(), n_inst);
     check(vm.hasEnded(), "vm.hasEnded()");

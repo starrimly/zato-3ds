@@ -1,9 +1,17 @@
 #pragma once
 #include "zato_types.h"
+#include <atomic>
 #include <string>
 #include <vector>
 
 namespace zato {
+
+struct AudioDeviceGuard {
+    AudioDeviceGuard();
+    ~AudioDeviceGuard();
+    AudioDeviceGuard(const AudioDeviceGuard&) = delete;
+    AudioDeviceGuard& operator=(const AudioDeviceGuard&) = delete;
+};
 
 enum class AudioBackendKind : uint8_t {
     None = 0,
@@ -72,7 +80,7 @@ private:
     float    fade_rate_   = 1000.0f;
     bool     stop_pending_ = false;
     uint32_t current_bgm_ = 0xFFFFFFFF;
-    uint32_t underrun_count_ = 0;
+    std::atomic<uint32_t> underrun_count_{0};
     int      sfx_slot_count_ = 0;
     int      csnd_bgm_ch_l_  = -1;
     int      csnd_bgm_ch_r_  = -1;

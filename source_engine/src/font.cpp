@@ -297,29 +297,54 @@ float FontAtlas::measure(const std::string& utf8, int size_idx) const {
 void FontAtlas::wrap(const std::string& utf8, int size_idx, float max_w, std::vector<std::string>& out) const {
     out.clear();
     if (utf8.find('{') != std::string::npos) {
+        // Tags can split a single word across several styled spans.
+        const auto runs = styled(utf8);
+        struct Letter { uint32_t cp; float width; const Span* run; };
+        std::vector<Letter> word;
+        float wordWidth = 0, width = 0, gap = 0;
         std::string line;
-        float width = 0;
-        for (const auto& r : styled(utf8)) {
+        const Span* active = nullptr;
+        auto flush = [&] {
+            out.push_back(line);
+            line.clear();
+            active = nullptr;
+            gap = width = 0;
+        };
+        auto emit = [&] {
+            if (word.empty()) return;
+            if (width && width + gap + wordWidth > max_w - 2) flush();
+            if (width && gap) {
+                line += ' ';
+                width += gap;
+            }
+            for (const auto& c : word) {
+                if (width && width + c.width > max_w - 2) flush();
+                if (active != c.run) {
+                    active = c.run;
+                    line += "{reset}" + active->tags;
+                }
+                utf8Append(line, c.cp);
+                width += c.width;
+            }
+            word.clear();
+            gap = wordWidth = 0;
+        };
+        for (const auto& r : runs) {
             int si = r.style.px ? sizeIndex(r.style.px) : size_idx;
             std::vector<uint32_t> cps;
             utf8Decode(r.text, cps);
-            bool first = true;
             for (auto cp : cps) {
+                if (cp == '\n') { emit(); flush(); continue; }
                 auto* g = glyphFor(si, cp);
                 float w = g ? g->adv64/64.f : 0;
-                if (cp == '\n' || (width > 0 && width + w > max_w - 2)) {
-                    out.push_back(line);
-                    first = true;
-                    width = 0;
-                    line.clear();
-                    if (cp == '\n') continue;
-                }
-                if (first) line += "{reset}" + r.tags;
-                first = false;
-                utf8Append(line, cp);
-                width += w;
+                if (cp == ' ') { emit(); gap = w; continue; }
+                if (cp >= 0x2e80) emit();
+                word.push_back({cp, w, &r});
+                wordWidth += w;
+                if (cp >= 0x2e80) emit();
             }
         }
+        emit();
         if (!line.empty()) out.push_back(line);
         return;
     }
@@ -520,7 +545,7 @@ void FontAtlas::draw(float x, float y, int size_idx, const std::string& utf8, ui
             const auto& st = r.style;
             int si = st.px ? sizeIndex(st.px) : size_idx;
             uint32_t ink = st.colored ? (color & 0xff000000) | st.rgb : color;
-            if (shadow) drawInternal(x+1, y+1, si, r.text, color & 0xff000000, depth-.002f, st.italic);
+            if (shadow) drawInternal(x+1, y+1, si, r.text, C2D_Color32(0, 0, 0, uint8_t((color >> 24) * .8f)), depth-.002f, st.italic);
             drawInternal(x, y, si, r.text, ink, depth, st.italic);
             if (st.bold) drawInternal(x+1, y, si, r.text, ink, depth, st.italic);
             x += measure(r.text, si);

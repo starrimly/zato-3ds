@@ -12,10 +12,10 @@ namespace {
 constexpr int VIDEO_CH = 2; // BGM=0 / SFX=3..6 are owned by AudioEngine
 constexpr int VID_NDSP_BUFS = 4;
 constexpr size_t VID_NDSP_FRAMES = 4096; // ~170.7ms @ 24kHz per NDSP buffer (4x = ~682.7ms total)
-constexpr size_t VID_BUF_SAMPLES = 16384; // stereo sample frames per CSND half-ring
-constexpr size_t VID_BUF_BYTES   = VID_BUF_SAMPLES * 4; // 64 KiB
-constexpr size_t VID_CSND_RING_SAMPLES = VID_BUF_SAMPLES * 2; // 32768 mono samples
-constexpr size_t VID_CSND_RING_BYTES   = VID_CSND_RING_SAMPLES * sizeof(int16_t); // 64 KiB per channel
+constexpr size_t VID_BUF_SAMPLES = 16 * 1017; // stereo sample frames per CSND half-ring
+constexpr size_t VID_BUF_BYTES   = VID_BUF_SAMPLES * 4;
+constexpr size_t VID_CSND_RING_SAMPLES = VID_BUF_SAMPLES * 2;
+constexpr size_t VID_CSND_RING_BYTES   = VID_CSND_RING_SAMPLES * sizeof(int16_t);
 // Video texture dimensions are dynamically chosen per hardware tier:
 // Full (New 3DS): 512x256; Compact (Old 3DS, 1/2 IDCT): 256x128.
 
@@ -252,13 +252,16 @@ bool VideoPlayer::open(const char* zvid_path, const char* wav_path, AudioEngine*
                 float vol = audio ? audio->getMusicVolume() : 1.0f;
                 if (audio_backend_ == AudioBackendKind::Ndsp) {
                     wav_ok_ = true;
-                    ndspChnSetInterp(VIDEO_CH, NDSP_INTERP_LINEAR);
-                    ndspChnSetFormat(VIDEO_CH, wav_channels_ == 2 ? NDSP_FORMAT_STEREO_PCM16
-                                                                  : NDSP_FORMAT_MONO_PCM16);
-                    ndspChnSetRate(VIDEO_CH, static_cast<float>(wav_rate_));
-                    float mix[12] = {0};
-                    mix[0] = mix[1] = vol;
-                    ndspChnSetMix(VIDEO_CH, mix);
+                    {
+                        AudioDeviceGuard device;
+                        ndspChnSetInterp(VIDEO_CH, NDSP_INTERP_LINEAR);
+                        ndspChnSetFormat(VIDEO_CH, wav_channels_ == 2 ? NDSP_FORMAT_STEREO_PCM16
+                                                                      : NDSP_FORMAT_MONO_PCM16);
+                        ndspChnSetRate(VIDEO_CH, static_cast<float>(wav_rate_));
+                        float mix[12] = {0};
+                        mix[0] = mix[1] = vol;
+                        ndspChnSetMix(VIDEO_CH, mix);
+                    }
                     for (int i = 0; i < VID_NDSP_BUFS; ++i) {
                         if (!refillAudio(i)) break;
                     }
@@ -272,6 +275,7 @@ bool VideoPlayer::open(const char* zvid_path, const char* wav_path, AudioEngine*
                         refillCsndHalf(1);
                         uint8_t* ring_l = reinterpret_cast<uint8_t*>(audio_mem_);
                         uint8_t* ring_r = ring_l + VID_CSND_RING_BYTES;
+                        AudioDeviceGuard device;
                         u32 flags = SOUND_REPEAT | SOUND_FORMAT_16BIT | SOUND_LINEAR_INTERP;
                         if (wav_channels_ == 2 && csnd_ch_r_ >= 0) {
                             csndPlaySound(csnd_ch_l_, flags, wav_rate_, vol, -1.0f,
@@ -329,7 +333,7 @@ size_t VideoPlayer::decodeWavFrames(int16_t* dst_pcm, size_t max_frames) {
 
     if (wav_format_ == 0x0011 && wav_channels_ == 2 && wav_block_align_ >= 8) {
         if (block_scratch_.size() < wav_block_align_) block_scratch_.resize(wav_block_align_);
-        while (total_frames + 1024 <= max_frames) {
+        while (total_frames + 1 + ((wav_block_align_ - 8) / 8) * 8 <= max_frames) {
             uint32_t rem = (wav_cursor_ < wav_data_size_) ? (wav_data_size_ - wav_cursor_) : 0;
             if (rem < wav_block_align_) { audio_eos_ = true; break; }
             size_t n = fread(block_scratch_.data(), 1, wav_block_align_, wav_fp_);
@@ -369,6 +373,7 @@ bool VideoPlayer::refillAudio(int idx) {
     abufs_[idx].data_vaddr = dst_pcm;
     abufs_[idx].nsamples = static_cast<u32>(total_frames);
     abufs_[idx].looping = false;
+    AudioDeviceGuard device;
     DSP_FlushDataCache(dst_pcm, total_frames * wav_channels_ * sizeof(int16_t));
     ndspChnWaveBufAdd(VIDEO_CH, &abufs_[idx]);
     return true;
@@ -427,6 +432,7 @@ bool VideoPlayer::refillCsndHalf(int half_idx) {
         }
     }
 
+    AudioDeviceGuard device;
     CSND_FlushDataCache(dst_l, VID_BUF_SAMPLES * sizeof(int16_t));
     if (stereo_ch) {
         CSND_FlushDataCache(dst_r, VID_BUF_SAMPLES * sizeof(int16_t));
@@ -440,6 +446,7 @@ void VideoPlayer::onSuspend() {
         suspend_ms_ = osGetTime();
         suspend_tick_ = svcGetSystemTick();
         if (wav_ok_) {
+            AudioDeviceGuard device;
             if (audio_backend_ == AudioBackendKind::Ndsp) {
                 ndspChnSetPaused(VIDEO_CH, true);
             } else if (audio_backend_ == AudioBackendKind::Csnd) {
@@ -462,6 +469,7 @@ void VideoPlayer::onResume() {
         }
         suspended_ = false;
         if (wav_ok_) {
+            AudioDeviceGuard device;
             if (audio_backend_ == AudioBackendKind::Ndsp) {
                 ndspChnSetPaused(VIDEO_CH, false);
             } else if (audio_backend_ == AudioBackendKind::Csnd) {
@@ -489,31 +497,34 @@ void VideoPlayer::update() {
             }
             if (wav_rate_ > 0) {
                 LightLock_Lock(&audio_lock_);
-                u16 seq = ndspChnGetWaveBufSeq(VIDEO_CH);
-                u32 pos = ndspChnGetSamplePos(VIDEO_CH);
-                bool matched = false;
                 uint64_t samples = last_clock_samples_;
-                for (int i = 0; i < VID_NDSP_BUFS; ++i) {
-                    if (abufs_[i].status == NDSP_WBUF_PLAYING && abufs_[i].sequence_id == seq) {
-                        u32 clamped_pos = std::min<u32>(pos, abufs_[i].nsamples);
-                        samples = abuf_start_[i] + static_cast<uint64_t>(clamped_pos);
-                        if (samples > last_clock_samples_) last_clock_samples_ = samples;
-                        else samples = last_clock_samples_;
-                        eos_seen_ = false;
-                        matched = true;
-                        break;
+                {
+                    AudioDeviceGuard device;
+                    u16 seq = ndspChnGetWaveBufSeq(VIDEO_CH);
+                    u32 pos = ndspChnGetSamplePos(VIDEO_CH);
+                    bool matched = false;
+                    for (int i = 0; i < VID_NDSP_BUFS; ++i) {
+                        if (abufs_[i].status == NDSP_WBUF_PLAYING && abufs_[i].sequence_id == seq) {
+                            u32 clamped_pos = std::min<u32>(pos, abufs_[i].nsamples);
+                            samples = abuf_start_[i] + static_cast<uint64_t>(clamped_pos);
+                            if (samples > last_clock_samples_) last_clock_samples_ = samples;
+                            else samples = last_clock_samples_;
+                            eos_seen_ = false;
+                            matched = true;
+                            break;
+                        }
                     }
-                }
-                if (!matched && audio_eos_ && !ndspChnIsPlaying(VIDEO_CH)) {
-                    if (!eos_seen_) {
-                        eos_seen_ = true;
-                        eos_tick_ = svcGetSystemTick();
+                    if (!matched && audio_eos_ && !ndspChnIsPlaying(VIDEO_CH)) {
+                        if (!eos_seen_) {
+                            eos_seen_ = true;
+                            eos_tick_ = svcGetSystemTick();
+                        }
+                        u64 now_tick = svcGetSystemTick();
+                        u64 extra_samples = (now_tick >= eos_tick_)
+                            ? (((now_tick - eos_tick_) * static_cast<u64>(wav_rate_)) / SYSCLOCK_ARM11)
+                            : 0;
+                        samples = last_clock_samples_ + extra_samples;
                     }
-                    u64 now_tick = svcGetSystemTick();
-                    u64 extra_samples = (now_tick >= eos_tick_)
-                        ? (((now_tick - eos_tick_) * static_cast<u64>(wav_rate_)) / SYSCLOCK_ARM11)
-                        : 0;
-                    samples = last_clock_samples_ + extra_samples;
                 }
                 LightLock_Unlock(&audio_lock_);
 
@@ -686,7 +697,7 @@ void VideoPlayer::decodeLoop() {
             }
         }
         if (!LightEvent_TryWait(&req_event_)) {
-            svcSleepThread(4000000LL);
+            svcSleepThread(10000000LL);
         }
     }
 }
@@ -768,6 +779,7 @@ void VideoPlayer::draw(float /*sx*/) {
 
 void VideoPlayer::stopAudio() {
     if (!wav_ok_) return;
+    AudioDeviceGuard device;
     if (audio_backend_ == AudioBackendKind::Ndsp) {
         ndspChnWaveBufClear(VIDEO_CH);
     } else if (audio_backend_ == AudioBackendKind::Csnd) {

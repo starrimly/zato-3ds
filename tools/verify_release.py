@@ -17,6 +17,17 @@ def main():
     report = (DIST / "build_metrics.json").read_bytes()
     check(report == (ROOT / "docs/build_metrics.json").read_bytes(), "different build reports")
     data = json.loads(report)
+    check(data["version"] == "3.0.1", "release version")
+    probe = (DIST / "azahar-v3-audio-probe.log").read_text("utf8").splitlines()
+    tracks = (ROOT / "tools/vm_headless_test/bgm_tracks.txt").read_text("utf8").splitlines()
+    engine = hashlib.sha256((ROOT / "source_engine/src/audio_engine.cpp").read_bytes()).hexdigest()
+    check(len(set(tracks)) == len(tracks) == 38 and len(probe) == 40 and probe[0].startswith(engine)
+          and probe[1:-1] == [name + " zero_padding=0" for name in tracks]
+          and probe[-1].endswith("tracks=38 halves=760 NDSP=4x4068 CSND=16272 zero_padding=0"), "BGM probe")
+    thumbs = json.loads((ROOT / "baked_romfs/thumb_index.json").read_text("utf8"))["thumbs"]
+    textures = json.loads((ROOT / "baked_romfs/tex_index.json").read_text("utf8"))["items"]
+    check({t["tex_id"] for t in thumbs} == {t["id"] for t in textures if t["baked_size"][0] >= 380}
+          and all((DIST / "romfs_win/thumb" / t["name"]).is_file() for t in thumbs), "save thumbnails")
     artifacts, script = data["artifacts"], data["script"]
     digest = hashlib.sha256(cia.read_bytes()).hexdigest()
     size = cia.stat().st_size
@@ -40,7 +51,8 @@ def main():
     check(0 < zsub < 4096, "opening subtitles")
     check(data["gates"]["gate1_binary_verified"] and data["gates"]["gate2_headless_vm_passed"], "gates")
     for gate, proof in [(1, ["[CIA-WIN GATE1 OK]", "prio=48", "sha256=" + digest]),
-                        (2, ["[GATE2 PASS] cold process", "manual + auto + completion flag OK",
+                        (2, [probe[-1], "previous page, settings and modal isolation OK", "menu touch zones and thumbnails OK", "[GATE2] rich word wrap OK", "[GATE2] nw 3 pages OK",
+                             "[GATE2 PASS] cold process", "manual + auto + completion flag OK",
                              "school=1 cafe=1", "poetry cards 2 + 2", "ended=1"])]:
         log = (DIST / f"gate{gate}.log").read_text("utf8")
         check(log.strip().endswith("exit_code=0") and "FAIL" not in log and

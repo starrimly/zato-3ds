@@ -50,7 +50,7 @@ enum TouchAction : uint32_t {
     TA_BACKLOG_UP = 50, TA_BACKLOG_DOWN = 51, TA_BACKLOG_CLOSE = 52,
     TA_GALLERY_PREV = 60, TA_GALLERY_NEXT = 61, TA_GALLERY_OPEN = 62, TA_GALLERY_BACK = 63,
     TA_CREDITS_NEXT = 70, TA_CREDITS_BACK = 71,
-    TA_MOVIE_SKIP = 80, TA_LOAD_AUTO = 81,
+    TA_MOVIE_SKIP = 80, TA_LOAD_AUTO = 81, TA_MOVIE_SUB = 82, TA_PREV_PAGE = 83, TA_NEXT_PAGE = 84,
     TA_FIRST_LANG0 = 85, TA_FIRST_LANG1 = 86, TA_FIRST_LANG2 = 87,
     TA_ROW0 = 100, // menu rows: TA_ROW0 + index
 };
@@ -154,6 +154,9 @@ struct RenderState {
 
     // Typewriter reveal (S2-T02b): say_seq bumps on each new line; reveal_chars
     // counts revealed UTF-8 characters (45 chars/sec); reveal_done gates input.
+    // Opening only: follow, EN, bilingual, ZH, off.
+    int op_sub_mode = 0;
+    int op_sub_previous = 0;
     size_t page = 0;
     mutable size_t pages = 1; // measured by the active screen layout
     uint32_t    say_seq = 0;
@@ -192,7 +195,6 @@ struct RenderState {
 
     MenuTab  menu_tab = MenuTab::SAVE;
     int      menu_cursor = 0;
-    int      settings_scroll = 0;
     int      backlog_scroll = 0;
     int      gallery_index = 0;
     uint32_t gallery_tex_id = kNoTex;
@@ -290,11 +292,14 @@ public:
     // 34..56 top bar; T05 fixed values).
     static constexpr int   kTitleItemCount = 7; // 0 NEW,1 CONT,2 LOAD,3 GALLERY,4 SETTINGS,5 CREDITS,6 EXIT
     // Presentation switches precede the final replay and diagnostics actions.
+    static bool settingEnabled(bool cinema, int row) {
+        return cinema || row < 11 || row > 13;
+    }
     static constexpr int   kSettingsItemCount = 16;
     static constexpr int   kSettingsVisibleRows = 8;
     static constexpr float kSettingsStartY = 44.0f;
-    static constexpr float kSettingsRowH = 20.0f;
-    static constexpr float kSettingsBoxH = 20.0f;
+    static constexpr float kSettingsRowH = 18.0f;
+    static constexpr float kSettingsBoxH = 18.0f;
 
     // Two full black frame round-trips: flushes both buffers of every target
     // so boot / mode switches never show stale double-buffer residue (T06a).
@@ -370,6 +375,8 @@ private:
     void drawSplashTop(const UiState& ui, float eye);
     void drawFirstLangTop(const UiState& ui, float eye);
 
+    void drawPager(int cursor, int count, int perPage = 6);
+    void drawPageBadge(const RenderState& st, float x, float y);
     void drawSlots(const RenderState&, const SlotInfo*, bool loading);
     float levels_[5]{};
     void drawArchiveBottom(const RenderState& st);

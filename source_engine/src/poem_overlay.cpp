@@ -21,22 +21,28 @@ void drawPoem(FontAtlas& font, int poem, float seconds, float eye,
             C2D_DrawRectSolid(roundf(x),roundf(y),.2f,1+(i%2),1+(i%2),C2D_Color32(230,226,216,64));
         }
     }
-    size_t pos = 0;
-    float y = n == 8 ? 40 : 16;
+    std::vector<std::pair<int, std::string>> rows;
     int si = font.sizeIndex(n == 8 ? 14 : 12);
-    for (int i=0; pos<text.size() && i<n;) {
-        size_t end = text.find('\n',pos);
-        auto line = text.substr(pos, end-pos);
-        if (line.empty()) y += 8;
-        else {
-            float alpha = bottom ? std::clamp((seconds-starts[i])/.42f,0.f,1.f) : 1.f;
-            if (alpha > 0) font.drawCentered(cx, y, si, line,
-                C2D_Color32(230,226,216,uint8_t(alpha*255)), .6f, !bottom);
+    for (size_t pos = 0, i = 0; pos < text.size() && i < size_t(n);) {
+        size_t end = text.find('\n', pos);
+        if (end != pos) {
+            std::vector<std::string> wrapped;
+            font.wrap(text.substr(pos, end-pos), si, bottom ? 304 : 380, wrapped);
+            for (auto& row : wrapped) rows.emplace_back(i, std::move(row));
             ++i;
-            y += n == 8 ? 20 : 16;
-        }
+        } else rows.emplace_back(-1, "");
         if (end == std::string::npos) break;
-        pos = end+1;
+        pos = end + 1;
+    }
+    float step = std::min(n == 8 ? 20.f : 16.f, 224.f / std::max<size_t>(1, rows.size()));
+    float y = (240 - rows.size()*step) * .5f;
+    for (const auto& [cue, row] : rows) {
+        if (cue >= 0) {
+            float alpha = bottom ? std::clamp((seconds-starts[cue])/.42f,0.f,1.f) : 1.f;
+            if (alpha > 0) font.drawCentered(cx, y, si, row,
+                C2D_Color32(230,226,216,uint8_t(alpha*255)), .6f, !bottom);
+        }
+        y += step;
     }
 }
 }

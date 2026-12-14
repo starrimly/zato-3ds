@@ -11,26 +11,26 @@
   ```
 - **cmd / 工头 `--verify-cmd` 写法（重要）**：`dsh-worker.mjs --verify-cmd` 在 Windows 下固定走 `cmd.exe`，**禁止加 PowerShell 的 `&` 前缀，也不要用 `;` 分隔命令**（否则 `cmd.exe` 会报 `此时不应有 &。` 或把 `;` 拼进文件名），统一用双引号直调 + `&&` 串联：
   ```cmd
-  "C:\Program Files\Docker\Docker\resources\bin\docker.exe" run --rm -v "D:\Workspace\zato-3ds:/work" devkitpro/devkitarm:latest bash -lc "make -C /work/source_engine ROMFS=/work/dist/romfs -j4"
+  "C:\Program Files\Docker\Docker\resources\bin\docker.exe" run --rm -v "${PWD}:/work" devkitpro/devkitarm:latest bash -lc "make -C /work/source_engine ROMFS=/work/dist/romfs -j4"
   ```
 
 ### 常用交叉编译与验收命令（PowerShell）
 
 - **仅编译 3DS C++ 引擎（`.elf` / `.3dsx`）**：
   ```powershell
-  & "C:\Program Files\Docker\Docker\resources\bin\docker.exe" run --rm -v "D:\Workspace\zato-3ds:/work" devkitpro/devkitarm:latest bash -lc "make -C /work/source_engine ROMFS=/work/dist/romfs -j4"
+  & "C:\Program Files\Docker\Docker\resources\bin\docker.exe" run --rm -v "${PWD}:/work" devkitpro/devkitarm:latest bash -lc "make -C /work/source_engine ROMFS=/work/dist/romfs -j4"
   ```
 - **同步复制构建产物到 `dist/`**：
   ```powershell
-  & "C:\Program Files\Docker\Docker\resources\bin\docker.exe" run --rm -v "D:\Workspace\zato-3ds:/work" devkitpro/devkitarm:latest bash -lc "make -C /work/source_engine ROMFS=/work/dist/romfs -j4 && cp -f /work/source_engine/zato-3ds.elf /work/dist/zato-3ds.elf && cp -f /work/source_engine/zato-3ds.3dsx /work/dist/zato-3ds.3dsx"
+  & "C:\Program Files\Docker\Docker\resources\bin\docker.exe" run --rm -v "${PWD}:/work" devkitpro/devkitarm:latest bash -lc "make -C /work/source_engine ROMFS=/work/dist/romfs -j4 && cp -f /work/source_engine/zato-3ds.elf /work/dist/zato-3ds.elf && cp -f /work/source_engine/zato-3ds.3dsx /work/dist/zato-3ds.3dsx"
   ```
 - **全量容器构建（含 `.t3x` / `.elf` / `.3dsx` / `.bnr` / `.smdh`，注意先清 CRLF）**：
   ```powershell
-  & "C:\Program Files\Docker\Docker\resources\bin\docker.exe" run --rm -v "D:\Workspace\zato-3ds:/work" devkitpro/devkitarm:latest bash -lc "sed -i 's/\r$//' /work/scripts/docker_build_3ds.sh && bash /work/scripts/docker_build_3ds.sh"
+  & "C:\Program Files\Docker\Docker\resources\bin\docker.exe" run --rm -v "${PWD}:/work" devkitpro/devkitarm:latest bash -lc "sed -i 's/\r$//' /work/scripts/docker_build_3ds.sh && bash /work/scripts/docker_build_3ds.sh"
   ```
 - **反查 3DS 崩溃地址**：
   ```powershell
-  & "C:\Program Files\Docker\Docker\resources\bin\docker.exe" run --rm -v "D:\Workspace\zato-3ds:/work" devkitpro/devkitarm:latest bash -lc "/opt/devkitpro/devkitARM/bin/arm-none-eabi-addr2line -e /work/dist/zato-3ds.elf -f -C -i <PC> <LR>"
+  & "C:\Program Files\Docker\Docker\resources\bin\docker.exe" run --rm -v "${PWD}:/work" devkitpro/devkitarm:latest bash -lc "/opt/devkitpro/devkitARM/bin/arm-none-eabi-addr2line -e /work/dist/zato-3ds.elf -f -C -i <PC> <LR>"
   ```
 
 ## 2. CIA 打包与 RSF 红线

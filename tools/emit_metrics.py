@@ -71,7 +71,7 @@ def main() -> None:
 
     metrics = {
         "schema_version": 1,
-        "version": "3.0.0",
+        "version": "3.0.1",
         "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "codebase": {
             "cpp_files": cpp_files,
@@ -126,7 +126,9 @@ def main() -> None:
         },
         "gates": {
             "gate1_binary_verified": passed("gate1.log", "[CIA-WIN GATE1 OK]", "[CIA-WIN EXHEADER OK]", "sha256=" + digest),
-            "gate2_headless_vm_passed": passed("gate2.log", "[GATE2 PASS] cold process", "ended=1", "CRC, migration"),
+            "gate2_headless_vm_passed": passed("gate2.log", "[GATE2 PASS] cold process", "ended=1", "CRC, migration",
+                                               "tracks=38 halves=760 NDSP=4x4068 CSND=16272 zero_padding=0",
+                                               "rich word wrap OK", "nw 3 pages OK"),
         },
     }
 

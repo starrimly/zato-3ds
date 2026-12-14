@@ -70,6 +70,8 @@ public:
     void jumpToChapter(uint32_t chapter_idx);
     bool skipTransition();
     bool isTransitioning() const { return state_.trans != TransType::None; }
+    bool previousPage();
+    bool isNoWait() const { return say_no_wait_; }
     bool isWaiting() const { return waiting_for_input_; }
     bool hasEnded() const { return ended_; }
     bool hasDialogueBox() const;

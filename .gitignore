@@ -43,3 +43,4 @@ venv/
 *.log
 .DS_Store
 Thumbs.db
+.swarm/

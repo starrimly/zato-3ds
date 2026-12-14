@@ -11,7 +11,7 @@ Steam 源包：`D:\Applications\Regular\Steam\steamapps\common\Z.A.T.O.  I Love 
 ### 1.1 运行形态与历史溯源
 - 现存版本并非原生 3DS 首页游戏，而是挂载在通用 Ren'Py 解释器 **`/3ds/vn3ds.3dsx`**（1,682,716 字节）下的转制包。
 - `savemap.json` 记录了旧版生成源路径：
-  `C:\Users\starrim\.gemini\antigravity\brain\57a67dd3-2755-4565-807f-22b9ade4e176\scratch\zato_enhanced\game`
+  `<local-steam-extract>/game`
 - 资源包由 16 个 `.pak`（473 文件）+ `game.bin`（911,768 字节）+ `cover.thm`（48,008 字节）组成。
 
 ### 1.2 运行日志性能瓶颈实测（`log.txt` & `log.old.txt`）

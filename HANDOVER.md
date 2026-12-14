@@ -1,7 +1,7 @@
 # Z.A.T.O. 3DS 原生移植项目 — 完整技术交接文档
 
 **交接日期**：2026-12-06  
-**本地工作区**：`D:\Workspace\zato-3ds`  
+**本地工作区**：`<repo-root>`  
 **GitHub 隐私仓库**：`starrimly/zato-3ds`（`main` 分支，最新提交 `e1d8af1`）  
 **目标实机**：New Nintendo 3DS（Luma3DS CFW，ftpd 地址 `10.125.19.40:5000`）  
 **当前状态**：高风险 / 未跑通真机主流程（CIA 启动链刚修复两轮致命异常，v1.3 尚未实机验证；核心引擎渲染、UI、字体、3D 首页 Banner、全量汉化均未达到原生级交付标准）
@@ -59,7 +59,7 @@
 ## 2. 工程目录与资产盘点
 
 ```text
-D:\Workspace\zato-3ds\
+<repo-root>\
 ├── assets_native/            # 3DS 首页与打包配置（已入 Git）
 │   ├── icon.png              # 48x48 首页图标
 │   ├── banner.png            # 256x128 透明镂空 Z.A.T.O. 标题图（目前仅 2D）
@@ -112,7 +112,7 @@ D:\Workspace\zato-3ds\
    - **行尾符坑**：Windows 下编辑 `scripts/docker_build_3ds.sh` 会产生 CRLF，进容器执行前必须先 `sed -i 's/\r$//' /work/scripts/docker_build_3ds.sh`。
 2. **反查 3DS 崩溃地址命令**：
    ```powershell
-   & "C:\Program Files\Docker\Docker\resources\bin\docker.exe" run --rm -v "D:\Workspace\zato-3ds:/work" devkitpro/devkitarm:latest bash -lc "/opt/devkitpro/devkitARM/bin/arm-none-eabi-addr2line -e /work/dist/zato-3ds.elf -f -C -i <PC> <LR>"
+   & "C:\Program Files\Docker\Docker\resources\bin\docker.exe" run --rm -v "<repo-root>:/work" devkitpro/devkitarm:latest bash -lc "/opt/devkitpro/devkitARM/bin/arm-none-eabi-addr2line -e /work/dist/zato-3ds.elf -f -C -i <PC> <LR>"
    ```
 3. **ftpd 推机避坑**：
    - 新大三 Wi-Fi 传输 120 MB 文件约需 2–3 分钟，曾发生 `WinError 10053` 中途断连导致产生 44.88 MiB 残缺包、FBI 安装报 `0xD8A08012 (Invalid state)`。

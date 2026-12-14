@@ -1156,6 +1156,15 @@ void ScriptVM::executeUntilWait() {
     state_.waiting = true;
 }
 
+bool ScriptVM::previousPage() {
+    if (!waiting_for_input_ || !state_.page) return false;
+    --state_.page;
+    state_.auto_play = false;
+    auto_timer_ = 0;
+    say_no_wait_ = false;
+    return true;
+}
+
 void ScriptVM::advance(bool force_skip) {
     if (state_.trans != TransType::None) {
         state_.trans_t = state_.trans_dur;
@@ -1186,7 +1195,6 @@ void ScriptVM::advance(bool force_skip) {
     if (!force_skip && waiting_for_input_ && state_.page + 1 < state_.pages) {
         ++state_.page;
         auto_timer_ = 0;
-        say_no_wait_ = false;
         return;
     }
     say_no_wait_ = false;
@@ -1217,6 +1225,7 @@ void ScriptVM::finishReveal() {
 
 void ScriptVM::update(float dt) {
     if (state_.poem) state_.poem_seconds += dt;
+    const bool already_revealed = state_.reveal_done;
     // Independent EN/ZH typewriter tracks, driven by inline {cps}/{w} events.
     if (!state_.reveal_done && waiting_for_input_) {
         const size_t total_en = utf8CharCount(state_.text_en);
@@ -1277,9 +1286,9 @@ void ScriptVM::update(float dt) {
     }
 
     // {nw}: seamlessly chain into the next line as soon as reveal completes.
-    if (say_no_wait_ && waiting_for_input_ && state_.reveal_done &&
+    // Allow the renderer to measure the last revealed glyph before advancing.
+    if (say_no_wait_ && waiting_for_input_ && already_revealed && state_.reveal_done &&
         state_.trans == TransType::None && !state_.show_menu && !state_.show_backlog) {
-        say_no_wait_ = false;
         advance();
         return;
     }
@@ -1430,7 +1439,7 @@ bool ScriptVM::loadSlot(int slot) {
     state_.poem = 0;
     state_.jammed = false;
     chapter_save_pending_ = false;
-    if (audio_ && hdr.bgm_id == kNoTex) audio_->stopMusic(0);
+
     state_.current_bgm_name.clear();
     // Validation (including the v3 CRC32) is complete: only now replace the scene.
     state_.cur.clear();
@@ -1466,7 +1475,7 @@ bool ScriptVM::loadSlot(int slot) {
     state_.nvl_alpha = state_.nvl_visible ? 1.0f : 0.0f;
     state_.window_visible = hdr.window_visible != 0;
     state_.window_alpha = state_.window_visible ? 1.0f : 0.0f;
-    state_.date_visible = (hdr.date_visible != 0) && (hdr.date_str < en_lines_.size());
+    state_.date_visible = hdr.date_visible && hdr.date_str < 7;
     state_.date_str = (hdr.date_str < 7) ? hdr.date_str : kNoTex;
     state_.nvl_lines.clear();
     rollback_stack_.clear();
@@ -1479,6 +1488,7 @@ bool ScriptVM::loadSlot(int slot) {
     hard_pause_skip_armed_ = false;
     state_.hard_pause_skip_hint = false;
     snapshot_taken_ = false;
+    say_no_wait_ = false;
     ended_ = false;
     if (audio_ && hdr.bgm_id == kNoTex) {
         audio_->stopMusic(0);

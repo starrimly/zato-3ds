@@ -307,7 +307,11 @@ def main() -> None:
     gui_items = bake_gui(args.raw_dir, stage_dir)
     print(f"[GUI STAGE DONE] {len(gui_items)} GUI textures staged in {stage_dir} (RGBA8888)")
 
-    # ---- CG gallery thumbnails -------------------------------------------
+    bake_thumbnails(args, index)
+
+
+def bake_thumbnails(args, index):
+    # Match KIND_FULL in the script compiler, including non-gallery saves.
     thumb_dir = args.out_dir / "thumb_stage"
     thumb_dir.mkdir(parents=True, exist_ok=True)
     for old in thumb_dir.glob("thumb_*"):
@@ -317,7 +321,7 @@ def main() -> None:
     for item in index["items"]:
         rel = item["rel_path"]
         w, h = item["baked_size"]
-        if not (rel.startswith("images/cgs/") and w >= 380):
+        if w < 380:
             continue
         name = f"thumb_{len(thumbs):04d}"
         bake_thumb(args.raw_dir / rel, thumb_dir / f"{name}.png", thumb_dir / f"{name}.t3s",
@@ -327,7 +331,7 @@ def main() -> None:
                        "size": [args.thumb_w, args.thumb_h]})
     (args.out_dir / "thumb_index.json").write_text(
         json.dumps({"thumbs": thumbs, "by_tex": by_tex}, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"[THUMBS] {len(thumbs)} gallery thumbnails staged in {thumb_dir}")
+    print(f"[THUMBS] {len(thumbs)} scene thumbnails staged in {thumb_dir}")
 
 
 if __name__ == "__main__":

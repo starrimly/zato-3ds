@@ -1,7 +1,7 @@
 # 03. Z.A.T.O. 3DS 原生移植版 v1.1 交付与深度审计报告
 
 交付日期：2026-12-06  
-本地工程：`D:\Workspace\zato-3ds`  
+本地工程：`<repo-root>`  
 GitHub 隐私仓库：`https://github.com/starrimly/zato-3ds`  
 目标设备：New Nintendo 3DS（ftpd `10.125.19.40:5000`）
 

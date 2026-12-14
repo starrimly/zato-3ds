@@ -887,8 +887,12 @@ def main() -> None:
     thumb_manifest = []
     if thumb_index_path.exists():
         tinfo = json.loads(thumb_index_path.read_text(encoding="utf-8"))
-        thumb_manifest = [f"romfs:/thumb/{t['name']}" for t in tinfo["thumbs"]]
-        thumb_by_tex = {int(k): v for k, v in tinfo["by_tex"].items()}
+        # Index by scene texture ID so save slots and gallery use one cache.
+        thumb_manifest = [""] * len(tex_items)
+        for t in tinfo["thumbs"]:
+            tid = t["tex_id"]
+            thumb_manifest[tid] = f"romfs:/thumb/{t['name']}"
+            thumb_by_tex[tid] = tid
     else:
         tinfo = {"thumbs": []}
     tex_info = bytearray()

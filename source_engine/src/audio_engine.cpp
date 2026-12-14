@@ -14,11 +14,13 @@ constexpr int BGM_CH = 0;
 constexpr int SFX_CH_BASE = 3;
 static constexpr int kSfxPoolSize = 4;
 constexpr int SFX_CH_LAST = SFX_CH_BASE + kSfxPoolSize - 1;
-constexpr size_t PCM_BUF_SAMPLES = 16384; // stereo sample frames per NDSP buffer / CSND half-ring
-constexpr size_t PCM_BUF_BYTES   = PCM_BUF_SAMPLES * 4; // 64 KiB
-constexpr size_t CSND_RING_HALF_SAMPLES = PCM_BUF_SAMPLES;
-constexpr size_t CSND_RING_SAMPLES      = CSND_RING_HALF_SAMPLES * 2; // 32768 samples per mono channel
-constexpr size_t CSND_RING_BYTES        = CSND_RING_SAMPLES * sizeof(int16_t); // 64 KiB per channel (128 KiB L+R)
+constexpr int BGM_BUFFERS = 4;
+constexpr size_t PCM_BUF_SAMPLES = 4 * 1017;
+constexpr size_t PCM_STRIDE = (PCM_BUF_SAMPLES * 4 + 31) & ~size_t(31);
+constexpr size_t CSND_RING_HALF_SAMPLES = 16 * 1017;
+static_assert(CSND_RING_HALF_SAMPLES * sizeof(int16_t) % 32 == 0);
+constexpr size_t CSND_RING_SAMPLES      = CSND_RING_HALF_SAMPLES * 2;
+constexpr size_t CSND_RING_BYTES        = CSND_RING_SAMPLES * sizeof(int16_t);
 constexpr size_t SFX_SLOT_BYTES  = 256 * 1024; // 256 KB per slot
 constexpr size_t SFX_MAX_SAMPLES = SFX_SLOT_BYTES / 4; // worst-case stereo PCM16 frames
 
@@ -105,8 +107,8 @@ struct StreamState {
     bool loop = true;
     bool playing = false;
     bool eof = false;
-    ndspWaveBuf bufs[2];
-    uint8_t* linear_mem = nullptr; // 128 KiB: NDSP 2x64KiB OR CSND 64KiB L + 64KiB R
+    ndspWaveBuf bufs[BGM_BUFFERS];
+    uint8_t* linear_mem = nullptr;
     std::vector<uint8_t> block_scratch;
     std::vector<int16_t> interleave_scratch; // regular heap scratch for CSND deinterleaving
     // CSND ring-buffer streaming state
@@ -137,8 +139,8 @@ u64 g_last_tick = 0;
 const std::string g_empty_string;
 LightLock     g_stream_lock{};
 Thread        g_stream_thread = nullptr;
-volatile bool g_stream_stop = false;
-volatile bool g_bgm_stop_request = false;
+std::atomic<bool> g_stream_stop = false;
+std::atomic<bool> g_bgm_stop_request = false;
 
 struct StreamLockGuard {
     LightLock* lk;
@@ -167,8 +169,10 @@ void applySfxMix(AudioBackendKind backend, int ch, float vol) {
         float mix[12] = {0};
         mix[0] = vol;
         mix[1] = vol;
+        AudioDeviceGuard device;
         ndspChnSetMix(ch, mix);
     } else if (backend == AudioBackendKind::Csnd) {
+        AudioDeviceGuard device;
         CSND_SetVol(static_cast<u32>(ch), CSND_VOL(vol, 0.0f), 0);
         csndExecCmds(false);
     }
@@ -176,6 +180,7 @@ void applySfxMix(AudioBackendKind backend, int ch, float vol) {
 
 void stopSfxChannel(AudioBackendKind backend, int ch) {
     if (ch < 0) return;
+    AudioDeviceGuard device;
     if (backend == AudioBackendKind::Ndsp) {
         ndspChnWaveBufClear(ch);
     } else if (backend == AudioBackendKind::Csnd) {
@@ -186,6 +191,7 @@ void stopSfxChannel(AudioBackendKind backend, int ch) {
 
 bool isSfxSlotDone(AudioBackendKind backend, const SfxSlot& slot) {
     if (!slot.playing) return true;
+    AudioDeviceGuard device;
     if (backend == AudioBackendKind::Ndsp) {
         return slot.buf.status == NDSP_WBUF_DONE;
     }
@@ -285,7 +291,7 @@ size_t decodeStreamFrames(StreamState& st, int16_t* dst_pcm, size_t max_frames) 
 
     if (st.wav.format_tag == 0x0011 && st.wav.channels == 2 && st.wav.block_align >= 8) {
         if (st.block_scratch.size() < st.wav.block_align) st.block_scratch.resize(st.wav.block_align);
-        while (total_frames + 1024 <= max_frames) {
+        while (total_frames + 1 + ((st.wav.block_align - 8) / 8) * 8 <= max_frames) {
             uint32_t rem = (st.cursor < st.wav.data_size) ? (st.wav.data_size - st.cursor) : 0;
             if (rem < st.wav.block_align) {
                 if (st.loop && st.wav.data_size >= st.wav.block_align) {
@@ -329,9 +335,17 @@ size_t decodeStreamFrames(StreamState& st, int16_t* dst_pcm, size_t max_frames) 
     return total_frames;
 }
 
+bool queueEmpty(const StreamState& st) {
+    for (const auto& buf : st.bufs) {
+        const auto status = buf.status;
+        if (status == NDSP_WBUF_PLAYING || status == NDSP_WBUF_QUEUED) return false;
+    }
+    return true;
+}
+
 bool fillNdspBuffer(StreamState& st, int idx) {
     if (!st.fp || !st.playing || !st.linear_mem || st.wav.channels == 0) return false;
-    int16_t* dst_pcm = reinterpret_cast<int16_t*>(st.linear_mem + idx * PCM_BUF_BYTES);
+    int16_t* dst_pcm = reinterpret_cast<int16_t*>(st.linear_mem + idx * PCM_STRIDE);
     size_t total_frames = decodeStreamFrames(st, dst_pcm, PCM_BUF_SAMPLES);
 
     if (total_frames == 0) {
@@ -343,12 +357,13 @@ bool fillNdspBuffer(StreamState& st, int idx) {
     st.bufs[idx].data_vaddr = dst_pcm;
     st.bufs[idx].nsamples = static_cast<u32>(total_frames);
     st.bufs[idx].looping = false;
+    AudioDeviceGuard device;
     DSP_FlushDataCache(dst_pcm, out_bytes);
     ndspChnWaveBufAdd(BGM_CH, &st.bufs[idx]);
     return true;
 }
 
-bool fillCsndHalf(StreamState& st, int half_idx, bool stereo_channels) {
+size_t fillCsndHalf(StreamState& st, int half_idx, bool stereo_channels) {
     if (!st.linear_mem) return false;
     int16_t* ring_l = reinterpret_cast<int16_t*>(st.linear_mem);
     int16_t* ring_r = reinterpret_cast<int16_t*>(st.linear_mem + CSND_RING_BYTES);
@@ -390,14 +405,20 @@ bool fillCsndHalf(StreamState& st, int half_idx, bool stereo_channels) {
         }
     }
 
+    AudioDeviceGuard device;
     CSND_FlushDataCache(dst_l, CSND_RING_HALF_SAMPLES * sizeof(int16_t));
     if (stereo_channels && st.wav.channels == 2) {
         CSND_FlushDataCache(dst_r, CSND_RING_HALF_SAMPLES * sizeof(int16_t));
     }
-    return total_frames > 0;
+    return total_frames;
 }
 
 } // namespace
+
+// Acquire after stream/video state locks. Never hold over file I/O or thread joins.
+static LightLock g_device_lock;
+AudioDeviceGuard::AudioDeviceGuard() { LightLock_Lock(&g_device_lock); }
+AudioDeviceGuard::~AudioDeviceGuard() { LightLock_Unlock(&g_device_lock); }
 
 const char* AudioEngine::backendName() const {
     switch (backend_) {
@@ -420,7 +441,7 @@ bool AudioEngine::initNdsp() {
         ndspChnSetRate(ch, 24000.0f);
     }
 
-    g_bgm.linear_mem = static_cast<uint8_t*>(linearAlloc(PCM_BUF_BYTES * 2));
+    g_bgm.linear_mem = static_cast<uint8_t*>(linearAlloc(PCM_STRIDE * BGM_BUFFERS));
     if (!g_bgm.linear_mem) {
         ndspExit();
         return false;
@@ -494,7 +515,7 @@ void AudioEngine::bgmStreamThreadEntry(void* arg) {
     auto* eng = static_cast<AudioEngine*>(arg);
     while (!g_stream_stop) {
         eng->pumpBgm();
-        svcSleepThread(4000000LL);
+        svcSleepThread(10000000LL);
     }
 }
 
@@ -502,6 +523,7 @@ bool AudioEngine::init() {
     if (initialized_) return true;
 
     LightLock_Init(&g_stream_lock);
+    LightLock_Init(&g_device_lock);
     g_stream_stop = false;
     g_bgm_stop_request = false;
 
@@ -537,7 +559,7 @@ bool AudioEngine::init() {
     APT_CheckNew3DS(&is_n3ds);
     s32 main_prio = 0x30;
     svcGetThreadPriority(&main_prio, CUR_THREAD_HANDLE);
-    s32 stream_prio = std::max<s32>(0x18, main_prio - 1);
+    s32 stream_prio = std::min<s32>(0x3f, main_prio + 1);
     g_stream_thread = threadCreate(bgmStreamThreadEntry, this, 32 * 1024,
                                    stream_prio, is_n3ds ? 2 : 0, false);
     if (!g_stream_thread) {
@@ -559,6 +581,7 @@ const std::string& AudioEngine::trackName(uint32_t audio_id) const {
 void AudioEngine::applyMusicVolume() {
     if (!initialized_) return;
     float vol = std::clamp(music_vol_ * music_gain_, 0.0f, 1.0f);
+    AudioDeviceGuard device;
     if (backend_ == AudioBackendKind::Ndsp) {
         float mix[12] = {0};
         mix[0] = vol;
@@ -576,12 +599,15 @@ void AudioEngine::applyMusicVolume() {
 }
 
 void AudioEngine::doStopMusicLocked() {
-    if (backend_ == AudioBackendKind::Ndsp) {
-        ndspChnWaveBufClear(BGM_CH);
-    } else if (backend_ == AudioBackendKind::Csnd) {
-        if (csnd_bgm_ch_l_ >= 0) CSND_SetPlayStateR(static_cast<u32>(csnd_bgm_ch_l_), 0);
-        if (csnd_bgm_ch_r_ >= 0) CSND_SetPlayStateR(static_cast<u32>(csnd_bgm_ch_r_), 0);
-        csndExecCmds(true);
+    {
+        AudioDeviceGuard device;
+        if (backend_ == AudioBackendKind::Ndsp) {
+            ndspChnWaveBufClear(BGM_CH);
+        } else if (backend_ == AudioBackendKind::Csnd) {
+            if (csnd_bgm_ch_l_ >= 0) CSND_SetPlayStateR(static_cast<u32>(csnd_bgm_ch_l_), 0);
+            if (csnd_bgm_ch_r_ >= 0) CSND_SetPlayStateR(static_cast<u32>(csnd_bgm_ch_r_), 0);
+            csndExecCmds(true);
+        }
     }
     if (g_bgm.fp) {
         fclose(g_bgm.fp);
@@ -712,24 +738,26 @@ bool AudioEngine::playMusic(uint32_t audio_id, uint32_t fade_ms, bool loop) {
     stop_pending_ = false;
 
     if (backend_ == AudioBackendKind::Ndsp) {
-        ndspChnSetRate(BGM_CH, static_cast<float>(g_bgm.wav.sample_rate));
-        ndspChnSetFormat(BGM_CH, g_bgm.wav.channels == 2 ? NDSP_FORMAT_STEREO_PCM16 : NDSP_FORMAT_MONO_PCM16);
+        {
+            AudioDeviceGuard device;
+            ndspChnSetRate(BGM_CH, static_cast<float>(g_bgm.wav.sample_rate));
+            ndspChnSetFormat(BGM_CH, g_bgm.wav.channels == 2 ? NDSP_FORMAT_STEREO_PCM16 : NDSP_FORMAT_MONO_PCM16);
+        }
         applyMusicVolume();
 
-        bool got0 = fillNdspBuffer(g_bgm, 0);
-        bool got1 = got0 && fillNdspBuffer(g_bgm, 1);
-        if (!got0) {
+        if (!fillNdspBuffer(g_bgm, 0)) {
             doStopMusicLocked();
             return false;
         }
-        if (!got1) g_bgm.eof = true;
+        for (int i = 1; i < BGM_BUFFERS; ++i) {
+            if (!fillNdspBuffer(g_bgm, i)) break;
+        }
         return true;
     }
 
     if (backend_ == AudioBackendKind::Csnd) {
         bool stereo_ch = (g_bgm.wav.channels == 2 && csnd_bgm_ch_r_ >= 0);
-        bool got0 = fillCsndHalf(g_bgm, 0, stereo_ch);
-        if (!got0) {
+        if (!fillCsndHalf(g_bgm, 0, stereo_ch)) {
             doStopMusicLocked();
             return false;
         }
@@ -738,6 +766,7 @@ bool AudioEngine::playMusic(uint32_t audio_id, uint32_t fade_ms, bool loop) {
         float vol = std::clamp(music_vol_ * music_gain_, 0.0f, 1.0f);
         uint8_t* ring_l = g_bgm.linear_mem;
         uint8_t* ring_r = g_bgm.linear_mem + CSND_RING_BYTES;
+        AudioDeviceGuard device;
         u32 flags = SOUND_REPEAT | SOUND_FORMAT_16BIT | SOUND_LINEAR_INTERP;
         if (stereo_ch) {
             csndPlaySound(csnd_bgm_ch_l_, flags, g_bgm.wav.sample_rate, vol, -1.0f,
@@ -846,14 +875,18 @@ void AudioEngine::playSound(uint32_t audio_id, float gain) {
     }
     slot->gain = std::clamp(gain, 0.f, 1.f);
     if (backend_ == AudioBackendKind::Ndsp) {
-        ndspChnSetRate(slot->ch, static_cast<float>(wi.sample_rate));
-        ndspChnSetFormat(slot->ch, wi.channels == 2 ? NDSP_FORMAT_STEREO_PCM16 : NDSP_FORMAT_MONO_PCM16);
+        {
+            AudioDeviceGuard device;
+            ndspChnSetRate(slot->ch, static_cast<float>(wi.sample_rate));
+            ndspChnSetFormat(slot->ch, wi.channels == 2 ? NDSP_FORMAT_STEREO_PCM16 : NDSP_FORMAT_MONO_PCM16);
+        }
         applySfxMix(backend_, slot->ch, sound_vol_ * slot->gain);
 
         memset(&slot->buf, 0, sizeof(ndspWaveBuf));
         slot->buf.data_vaddr = slot->linear_mem;
         slot->buf.nsamples = static_cast<u32>(total_frames);
         slot->buf.looping = false;
+        AudioDeviceGuard device;
         DSP_FlushDataCache(slot->linear_mem, total_frames * wi.channels * sizeof(int16_t));
         ndspChnWaveBufAdd(slot->ch, &slot->buf);
     } else if (backend_ == AudioBackendKind::Csnd) {
@@ -866,6 +899,7 @@ void AudioEngine::playSound(uint32_t audio_id, float gain) {
             }
         }
         size_t bytes = total_frames * sizeof(int16_t);
+        AudioDeviceGuard device;
         CSND_FlushDataCache(slot->linear_mem, static_cast<u32>(bytes));
         float vol = std::clamp(sound_vol_ * slot->gain, 0.0f, 1.0f);
         csndPlaySound(slot->ch, SOUND_ONE_SHOT | SOUND_FORMAT_16BIT | SOUND_LINEAR_INTERP,
@@ -917,23 +951,16 @@ void AudioEngine::pumpBgm() {
     if (!initialized_ || suspended_ || !g_bgm.playing || g_bgm_stop_request) return;
 
     if (backend_ == AudioBackendKind::Ndsp) {
-        int active = 0;
-        for (int i = 0; i < 2; ++i) {
-            if (!g_bgm.eof && g_bgm.bufs[i].status == NDSP_WBUF_DONE) {
-                fillNdspBuffer(g_bgm, i);
-            }
-            if (g_bgm.bufs[i].status == NDSP_WBUF_PLAYING || g_bgm.bufs[i].status == NDSP_WBUF_QUEUED) {
-                active++;
-            }
+        // Sample before resubmitting. A successful refill would hide an empty queue.
+        const bool drained = queueEmpty(g_bgm);
+        if (drained && g_bgm.eof) {
+            g_bgm_stop_request = true;
+            return;
         }
-        if (active == 0) {
-            if (g_bgm.eof) {
-                g_bgm_stop_request = true;
-                return;
-            }
-            fillNdspBuffer(g_bgm, 0);
-            fillNdspBuffer(g_bgm, 1);
-            if (!g_bgm.eof) underrun_count_++;
+        if (drained && g_bgm.loop) ++underrun_count_;
+        for (int i = 0; i < BGM_BUFFERS && !g_bgm.eof; ++i) {
+            if (drained || g_bgm.bufs[i].status == NDSP_WBUF_DONE)
+                fillNdspBuffer(g_bgm, i);
         }
     } else if (backend_ == AudioBackendKind::Csnd) {
         u64 now_tick = svcGetSystemTick();
@@ -1020,6 +1047,7 @@ void AudioEngine::onSuspend() {
     StreamLockGuard guard(&g_stream_lock);
     if (suspended_) return;
     suspended_ = true;
+    AudioDeviceGuard device;
     if (backend_ == AudioBackendKind::Ndsp) {
         ndspChnSetPaused(BGM_CH, true);
         for (const SfxSlot& slot : g_sfx) {
@@ -1045,6 +1073,7 @@ void AudioEngine::onResume() {
     suspended_ = false;
     u64 now = svcGetSystemTick();
     g_last_tick = now;
+    AudioDeviceGuard device;
     if (backend_ == AudioBackendKind::Ndsp) {
         if (g_bgm.playing) ndspChnSetPaused(BGM_CH, false);
         for (const SfxSlot& slot : g_sfx) {

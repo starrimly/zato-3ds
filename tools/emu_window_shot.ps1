@@ -1,5 +1,5 @@
 param(
-    [string]$Out = "C:\Users\starrim\AppData\Local\Temp\azahar_window.png",
+    [string]$Out = (Join-Path $env:TEMP "azahar_window.png"),
     [string]$TitleLike = "Azahar"
 )
 Add-Type -AssemblyName System.Windows.Forms
