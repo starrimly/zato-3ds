@@ -12,7 +12,7 @@
   <img alt="平台：全系 6 机种 3DS/2DS" src="https://img.shields.io/badge/Platform-全系%206%20机种%203DS%2F2DS-A33A3A?style=flat-square">
   <img alt="引擎：自研 C++17 与 libctru" src="https://img.shields.io/badge/Engine-自研%20C%2B%2B17%20%26%20libctru-335C81?style=flat-square">
   <img alt="文本：英/中/双语 100%" src="https://img.shields.io/badge/Text-英%2F简中%2F双语%20100%25-8C5A2B?style=flat-square">
-  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v3.0.0"><img alt="版本：v3.0.0" src="https://img.shields.io/badge/Release-v3.0.0-E8D47A?style=flat-square"></a>
+  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v3.0.1"><img alt="版本：v3.0.1" src="https://img.shields.io/badge/Release-v3.0.1-E8D47A?style=flat-square"></a>
   <a href="LICENSE"><img alt="许可证：MIT，仅限代码" src="https://img.shields.io/badge/License-MIT%20%28仅限代码%29-2F6B4F?style=flat-square"></a>
 </p>
 
@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v3.0.0">下载 v3.0.0</a> ·
+  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v3.0.1">下载 v3.0.1</a> ·
   <a href="docs/RELEASE_v3.0.1.md">v3.0.1 更新说明</a> ·
   <a href="docs/ENGINE_V3.md">引擎技术记录</a> ·
   <a href="https://store.steampowered.com/app/4122860/">Steam 原作页面</a>
@@ -44,7 +44,7 @@
 
 ## 工程规模与实测数据
 
-| 维度 | 当前验证基线（`v3.0.1` 本地构建） |
+| 维度 | 当前验证基线（`v3.0.1` 正式版） |
 | --- | --- |
 | **自研代码量** | **15,838 行** — 22 个 C++17 引擎源文件（9,142 行）+ 22 个 Python 编译/烘焙/门禁脚本（6,696 行） |
 | **剧本虚拟机** | **17,514 条字节码指令**（`.zbin v2`，214 KB）· 10 章节 · 13 组动画 · 46 项画廊 · 0 缺失资源 |

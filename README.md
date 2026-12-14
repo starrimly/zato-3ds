@@ -12,7 +12,7 @@
   <img alt="Platform: All 6 3DS/2DS Models" src="https://img.shields.io/badge/Platform-All%206%203DS%2F2DS%20Models-A33A3A?style=flat-square">
   <img alt="Engine: Custom C++17 & libctru" src="https://img.shields.io/badge/Engine-Custom%20C%2B%2B17%20%26%20libctru-335C81?style=flat-square">
   <img alt="Languages: EN / ZH / Bilingual" src="https://img.shields.io/badge/Text-EN%20%2F%20ZH%20%2F%20Bilingual%20100%25-8C5A2B?style=flat-square">
-  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v3.0.0"><img alt="Release: v3.0.0" src="https://img.shields.io/badge/Release-v3.0.0-E8D47A?style=flat-square"></a>
+  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v3.0.1"><img alt="Release: v3.0.1" src="https://img.shields.io/badge/Release-v3.0.1-E8D47A?style=flat-square"></a>
   <a href="LICENSE"><img alt="License: MIT (Code Only)" src="https://img.shields.io/badge/License-MIT%20%28Code%20Only%29-2F6B4F?style=flat-square"></a>
 </p>
 
@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v3.0.0">Download v3.0.0</a> ·
+  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v3.0.1">Download v3.0.1</a> ·
   <a href="docs/RELEASE_v3.0.1.md">v3.0.1 Notes</a> ·
   <a href="docs/ENGINE_V3.md">Engine Notes</a> ·
   <a href="https://store.steampowered.com/app/4122860/">Original Game on Steam</a>
@@ -109,7 +109,7 @@ Gate 2 runs compiled VM, text, audio-decoder, and layout code on the host with d
 
 ## Release file
 
-Local **v3.0.1** build. For the published **v3.0.0** download, verify against the checksum attached to that GitHub Release.
+[Download v3.0.1 CIA](https://github.com/starrimly/zato-3ds/releases/download/v3.0.1/zato-3ds.cia) · [SHA256SUMS.txt](https://github.com/starrimly/zato-3ds/releases/download/v3.0.1/SHA256SUMS.txt)
 
 <!-- metrics -->
 11,951 dialogue entries · 11,975 total strings · 528 textures · 3 A8 pages · 141,280 B banner
