@@ -1,5 +1,6 @@
 #include "audio_engine.h"
 #include "renderer.h"
+#include <fstream>
 #include "video_player.h"
 #include "script_vm.h"
 #include "string_table.h"
@@ -75,6 +76,7 @@ int main(int argc, char** argv) {
               vm.loadSlot(zato::ScriptVM::kAuto) && vm.state().current_chapter == chapters[automatic.chapter-1],
               "cold auto chapter");
         check(vm.state().cleared, "persistent completion");
+        check(vm.state().read_lines>10000 && vm.state().stamps==1023 && vm.state().read_ms,"cold journal");
         puts("[GATE2] manual + auto + completion flag OK");
         puts("[GATE2 PASS] cold process");
         return 0;
@@ -97,6 +99,14 @@ int main(int argc, char** argv) {
           "rich word boundaries across tags");
     font.wrap("{b}abcdefghij{/b}", si, font.measure("abc",si)+2, lines);
     check(lines.size() == 4 && lines.back().find("{b}") != std::string::npos, "long word fallback");
+    size_t shared_pages;
+    zato::TextBlock english, chinese;
+    english.lines = {"one","two","three"};
+    chinese.lines = {"中文"};
+    zato::pageText(english,chinese,0,2,shared_pages,true);
+    check(shared_pages==1 && english.lines.size()==3 && chinese.lines.size()==1, "3+1 shared page");
+    font.wrap("甲乙丙丁，戊己。",si,font.measure("甲乙丙丁",si),lines);
+    for (auto& line : lines) check(line.find("，")!=0 && line.find("。")!=0, "kinsoku");
     puts("[GATE2] rich word wrap OK");
     font.wrap("{i}甲乙丙丁戊己庚辛壬癸{/i}", si, 25, lines);
     size_t total = 0, pages = 1;
@@ -108,13 +118,33 @@ int main(int argc, char** argv) {
     }
     check(total == 10 && pages > 1, "styled pages retain all characters");
     check(renderer.init(&ui, zato::HardwareProfile{}), "host renderer");
+    check(testDisplay == TestDisplay::Mono, "first target is 400px mono");
     zato::UiState screen;
     screen.mode = zato::AppMode::Game;
     auto render = [&] {
         renderer.renderFrame(vm.state(), screen, vm.backlog(), chapters, nullptr, &gallery);
         check(draw_count > 0 && draw_count <= 8192, "Citro2D draw budget");
     };
+    auto display = [&](int mode, float slider, TestDisplay expected) {
+        testSlider = slider;
+        vm.state().screen_mode = mode;
+        renderer.applyConfig(vm.state());
+        check(testDisplay == expected, "hardware mode after applyConfig");
+        for (int frame = 0; frame < 10; ++frame) render();
+        check(testDisplay == expected && renderer.isWideMode() == (expected == TestDisplay::Wide)
+              && renderer.is3D() == (expected == TestDisplay::Stereo), "display after debounce");
+    };
+    display(0, 1, TestDisplay::Stereo);
+    display(0, 0, TestDisplay::Wide);
+    display(2, 0, TestDisplay::Mono);
+    display(1, 1, TestDisplay::Wide);
+    display(2, 1, TestDisplay::Mono);
+    puts("[GATE2] mono recovery and slider isolation OK");
     vm.state().lang_mode = zato::LangMode::BILINGUAL;
+    const char* report = getenv("ZATO_LAYOUT");
+    FILE* matrix = report ? fopen(report, "w") : nullptr;
+    if (report) check(matrix, "layout output");
+    if (matrix) fprintf(matrix, "pc,dock,px,language,pages,last_lines,overflow,orphan\n");
     size_t page_count = 0;
     uint32_t cards[2] = {}, last_card = zato::kNoTex;
     bool adv = false, nvl = false, centered = false, school = false, cafe = false;
@@ -154,6 +184,33 @@ int main(int argc, char** argv) {
     screen.confirm_kind = 0;
     screen.confirm_slot = -1;
     vm.state().show_menu = false;
+    screen.mode = zato::AppMode::Game;
+    auto& state = vm.state();
+    for (int style=0;style<3;++style) {
+        state.preview_style = style;
+        render();
+        check(renderer.hitTest(120,120)==zato::TA_NONE && renderer.hitTest(200,16)==zato::TA_MENU_OK &&
+              renderer.hitTest(120,16)==zato::TA_MENU_BACK, "preview isolation");
+    }
+    state.preview_style = -1;
+    state.bottom_style = 1;
+    render();
+    check(renderer.hitTest(150,110)==zato::TA_NONE, "empty quick load disabled");
+    state.bottom_style = 2;
+    render();
+    check(renderer.hitTest(150,110)==zato::TA_NEXT, "archive continue");
+    state.bottom_style = 0;
+    render();
+    check(renderer.hitTest(150,110)==zato::TA_NONE && renderer.hitTest(170,54)==zato::TA_MENU, "radio zones");
+    check(vm.musicLibrary().empty(),"locked library");
+    screen.mode=zato::AppMode::Title;
+    render();
+    check(renderer.hitTest(160,225)==zato::TA_NONE,"no music entry before completion");
+    screen.mode=zato::AppMode::Game;
+    state.immersive=true;
+    render();
+    check(renderer.hitTest(170,54)==zato::TA_NONE,"focus hides radio controls");
+    state.immersive=false;
     for (const auto& item : gallery.entries)
         check(item.thumb == item.tex && item.thumb < gallery.thumb_paths.size() &&
               !gallery.thumb_paths[item.thumb].empty(), "gallery thumbnail mapping");
@@ -164,7 +221,7 @@ int main(int argc, char** argv) {
     check(vm.state().current_chapter == chapters[0], "vm.state().current_chapter == chapters[0]");
     check(vm.state().current_chapter != "PROLOGUE", "vm.state().current_chapter != \"PROLOGUE\"");
 
-    bool tested_nw = false;
+    bool tested_nw = false, ending = false;
     uint64_t steps = 0;
     const uint64_t max_steps = 250000;
     while (!vm.hasEnded() && steps < max_steps) {
@@ -172,6 +229,15 @@ int main(int argc, char** argv) {
             vm.clearPendingMovie();
         }
         vm.update(0.1f);
+        vm.recordReading(.016f);
+        unsigned lines=state.read_lines, elapsed=state.read_ms;
+        state.show_menu=true;
+        vm.recordReading(.016f);
+        state.show_menu=false;
+        check(state.read_ms==elapsed,"menu pauses clock");
+        state.stamp_time=0;
+        vm.recordReading(.016f);
+        check(state.read_lines==lines && state.stamp_time==0,"no duplicate stamps or lines");
         if (vm.state().poem && vm.state().poem_text != zato::kNoTex && last_card != vm.state().poem_text) {
             last_card = vm.state().poem_text;
             ++cards[vm.state().poem-1];
@@ -190,6 +256,13 @@ int main(int argc, char** argv) {
             }
             if (st.nvl_visible && !st.nvl_lines.empty() && st.nvl_lines.back().speaker_en.empty()) nvl = true;
             if (st.text_centered && !st.nvl_visible) centered = true;
+            if (st.text_centered && st.text_en.find("I LOVE YOU.") != std::string::npos &&
+                st.text_en.find("ЛЮБЛЮ") != std::string::npos) {
+                ending = true;
+                check(st.text_zh.find("【") != std::string::npos &&
+                      st.text_zh.find("【") == st.text_zh.rfind("【"), "one ending translation");
+                check(!vm.isNoWait(), "final extend waits for input");
+            }
             auto expression = [&](char actor) {
                 int visible = 0, hidden = 0;
                 for (const auto& l : st.cur.layers) if (l.actor == actor)
@@ -203,6 +276,33 @@ int main(int argc, char** argv) {
             if (st.text_en.find("They only had one left") != std::string::npos) cafe = expression('m');
             if (!vm.state().reveal_done) vm.finishReveal();
             render();
+            if (matrix && !st.page && !st.nvl_visible && !st.text_centered && !st.poem &&
+                (!st.text_en.empty() || !st.text_zh.empty())) {
+                for (int dock : {0,1}) for (int px : {12,14}) for (int lang : {0,1,2}) {
+                    const float width = dock ? 296 : st.side_tex == zato::kNoTex ? 360 : 286;
+                    zato::TextBlock en, zh;
+                    int size = font.sizeIndex(px);
+                    if (lang != 2 && !st.text_en.empty()) font.wrap(st.text_en,size,width,en.lines);
+                    if (lang != 0 && !st.text_zh.empty()) font.wrap(st.text_zh,size,width,zh.lines);
+                    int overflow = 0, orphan = 0;
+                    for (auto* block : {&en,&zh}) {
+                        for (auto& line : block->lines) {
+                            if (font.measure(line,size) > width + .01f) {
+                                ++overflow;
+                                printf("[layout] overflow pc=%u px=%d width=%.1f %s\n",vm.pc(),px,width,line.c_str());
+                            }
+                        }
+                        orphan += block->lines.size()>1 && zato::utf8CharCount(block->lines.back())==1;
+                    }
+                    en.line_h = st.text_en.find("{size=")==std::string::npos ? font.lineHeight(size) : 20.f;
+                    zh.line_h = st.text_zh.find("{size=")==std::string::npos ? font.lineHeight(size) : 20.f;
+                    size_t pages;
+                    zato::pageText(en,zh,999,dock ? (lang==1?4:8) : (lang==1?2:4),pages,
+                        lang==1);
+                    fprintf(matrix,"%u,%d,%d,%d,%zu,%zu,%d,%d\n",vm.pc(),dock,px,lang,pages,
+                            en.lines.size()+zh.lines.size(),overflow,orphan);
+                }
+            }
             if (!page_count && st.pages > 1 && !vm.isNoWait()) {
                 vm.state().page = 1;
                 vm.state().auto_play = true;
@@ -233,13 +333,36 @@ int main(int argc, char** argv) {
     check(vm.pc() <= n_inst, "vm.pc() <= n_inst");
 
     printf("adv=%d nvl=%d centered=%d school=%d cafe=%d\n", adv,nvl,centered,school,cafe);
+    if (matrix) fclose(matrix);
     printf("[GATE2] paginated waits=%zu\n", page_count);
     check(page_count > 0, "long bilingual dialogue");
     printf("[GATE2] poetry cards %u + %u\n", cards[0], cards[1]);
     check(cards[0] == 2 && cards[1] == 2, "both poem cards per recording");
     check(vm.state().cleared && fs::exists(save_dir + "/save_auto.dat") &&
           vm.slotInfo(zato::ScriptVM::kAuto).exists, "automatic save and completion");
+    printf("[GATE2] library=%zu stamps=%x lines=%u\n",vm.musicLibrary().size(),state.stamps,state.read_lines);
+    check(vm.musicLibrary().size()==38 && state.stamps==1023 && state.read_lines>10000,"journal coverage");
+    check(vm.saveJournal(),"save journal");
+    {
+        std::ofstream bad(save_dir + "/reading.bin",std::ios::binary|std::ios::trunc);
+        bad << "bad";
+    }
+    check(!vm.loadJournal() && state.stamps==1023,"reject truncated journal");
+    check(vm.saveJournal(),"restore journal");
+    screen.mode=zato::AppMode::Title;
+    screen.title_overlay=zato::TitleOverlay::None;
+    render();
+    check(renderer.hitTest(62,225)==zato::TA_JOURNAL && renderer.hitTest(160,225)==zato::TA_MUSIC,
+          "title archive and unlocked music");
+    screen.title_overlay=zato::TitleOverlay::Music;
+    render();
+    check(renderer.hitTest(160,130)==zato::TA_MENU_OK,"music controls");
+    screen.title_overlay=zato::TitleOverlay::Journal;
+    render();
+    check(renderer.hitTest(160,210)==zato::TA_MENU_BACK,"journal controls");
     renderer.shutdown();
+    check(ending && !vm.state().text_centered && vm.state().text_en.empty() &&
+          vm.state().text_zh.empty(), "ending captions dismissed");
     check(adv && nvl && centered, "ADV, unnamed NVL and centered SAY reached");
     check(school && cafe, "ep1_00818 + ep2d1_02621 reached");
     for (bool seen : visited) check(seen, "chapter reachable from start");
@@ -275,7 +398,13 @@ int main(int argc, char** argv) {
     check(!vm.state().slot_exists[1], "!vm.state().slot_exists[1]");
     zato::SlotInfo bad_info = vm.slotInfo(1);
     check(!bad_info.exists && bad_info.corrupted, "!bad_info.exists && bad_info.corrupted");
+    const auto before_bad_load = vm.pc();
     check(!vm.loadSlot(1), "!vm.loadSlot(1)");
+
+    check(vm.pc()==before_bad_load, "corrupt load preserves progress");
+    check(vm.saveSlot(0), "quick save");
+    for (int i=0;i<20;++i) check(vm.loadSlot(0), "repeat quick load");
+    puts("[GATE2] preview, radio, grid, archive and 20 quick loads OK");
 
     // 5. Verify v2 save migration with out-of-range enums safely clamped (B-10)
     {
@@ -309,8 +438,16 @@ int main(int argc, char** argv) {
         check(!st.loadFromFile(bad_zstr.c_str()), "!st.loadFromFile(bad_zstr.c_str())");
     }
 
+    check(zato::RenderState{}.screen_mode == 2, "safe display default");
+    for (int mode : {0, 1, 2}) {
+        vm.state().screen_mode = mode;
+        check(vm.saveSettings(), "save screen mode");
+        vm.state().screen_mode = (mode + 1) % 3;
+        check(vm.loadSettings() && vm.state().screen_mode == mode, "restore screen mode");
+    }
+    puts("[GATE2] 400px default and all screen modes OK");
     // 7. Verify Settings v2 round-trip
-    vm.state().bottom_style = 1;
+    vm.state().bottom_style = 2;
     vm.state().font_size = 1;
     vm.state().depth_level = 2;
     vm.state().keyclick = true;
@@ -323,7 +460,7 @@ int main(int argc, char** argv) {
     vm.state().keyclick = false;
     check(vm.loadSettings(), "vm.loadSettings()");
     check(!vm.state().cinema && vm.state().keyclick, "presentation settings");
-    check(vm.state().bottom_style == 1, "vm.state().bottom_style == 1");
+    check(vm.state().bottom_style == 2, "vm.state().bottom_style == 2");
     check(vm.state().font_size == 1, "vm.state().font_size == 1");
     check(vm.state().depth_level == 2, "vm.state().depth_level == 2");
 

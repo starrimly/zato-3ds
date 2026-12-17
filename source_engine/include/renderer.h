@@ -52,6 +52,7 @@ enum TouchAction : uint32_t {
     TA_CREDITS_NEXT = 70, TA_CREDITS_BACK = 71,
     TA_MOVIE_SKIP = 80, TA_LOAD_AUTO = 81, TA_MOVIE_SUB = 82, TA_PREV_PAGE = 83, TA_NEXT_PAGE = 84,
     TA_FIRST_LANG0 = 85, TA_FIRST_LANG1 = 86, TA_FIRST_LANG2 = 87,
+    TA_JOURNAL = 88, TA_MUSIC, TA_REPEAT,
     TA_ROW0 = 100, // menu rows: TA_ROW0 + index
 };
 
@@ -107,7 +108,7 @@ enum class TitleOverlay : uint8_t {
     None        = 0,
     Settings    = 1,
     Load        = 2,
-    Diagnostics = 3,
+    Diagnostics = 3, Journal, Music,
 };
 
 struct UiState {
@@ -132,10 +133,18 @@ struct UiState {
 
 struct RenderState {
     bool cleared = false;
+    bool immersive = false, listening_paused = false, repeat_track = true;
+    unsigned track_index = 0, track_count = 0;
+    unsigned read_lines = 0, read_ms = 0, stamps = 0;
+    std::string last_read, selection;
+    float stamp_time = 0;
     int poem = 0;
     uint32_t poem_text = kNoTex;
     float poem_seconds = 0;
     bool jammed = false;
+    bool reset_meter = false;
+    float music_level = 0;
+    int preview_style = -1;
     float progress = 0;
     std::string tape;
     // ---- scene ----
@@ -205,12 +214,12 @@ struct RenderState {
     float sound_vol = 1.00f;
     float auto_delay = 2.2f;
 
-    // 0 = Auto (3D slider -> stereoscopic 3D / Wide 2D), 1 = Lock Wide 2D.
-    uint8_t screen_mode = 0;
+    // 0 = Auto (3D slider -> stereoscopic 3D / Wide 2D), 1 = Lock Wide 2D, 2 = 400x240 mono.
+    uint8_t screen_mode = 2;
     // Parallax multiplier applied to the physical 3D slider (default 1.0).
     float   stereo_depth = 1.0f;
     // v2.0 UI & quality preferences (persisted in settings.bin v3).
-    uint8_t bottom_style = 0; // 0 = Soviet Archive Sub-screen (default), 1 = Quick Grid
+    uint8_t bottom_style = 0; // 0 = Radio, 1 = Quick Grid, 2 = Soviet Archive
     uint8_t font_size    = 0; // 0 = 12px, 1 = 14px
     bool cinema = true, keyclick = false, vignette = true, focus = true;
     uint8_t text_speed   = 0; // 0 = Standard (45cps), 1 = Slow (25cps), 2 = Fast (90cps), 3 = Instant (0)
@@ -249,7 +258,9 @@ struct TextBlock {
     float height = 0.0f;
 };
 
-inline void pageText(TextBlock& en, TextBlock& zh, size_t page, size_t capacity, size_t& pages) {
+inline void pageText(TextBlock& en, TextBlock& zh, size_t page, size_t capacity, size_t& pages, bool share = false) {
+    if (share && en.lines.size()+zh.lines.size() <= capacity*2 && en.line_h == zh.line_h)
+        capacity *= 2;
     pages = 1;
     for (auto* b : {&en, &zh}) {
         pages = std::max(pages, (b->lines.size()+capacity-1) / capacity);
@@ -305,7 +316,7 @@ public:
     // so boot / mode switches never show stale double-buffer residue (T06a).
     void clearBootBuffers();
     // Switch wide (800x240) vs stereoscopic 3D, rebuild targets, clear black.
-    void setWideMode(bool wide);
+    void setWideMode(bool wide, bool mono = false);
     // Apply persisted user config (screen_mode, stereo_depth) immediately on boot/change (B-13).
     void applyConfig(const RenderState& st);
 
@@ -378,7 +389,9 @@ private:
     void drawPager(int cursor, int count, int perPage = 6);
     void drawPageBadge(const RenderState& st, float x, float y);
     void drawSlots(const RenderState&, const SlotInfo*, bool loading);
-    float levels_[5]{};
+    float meter_ = 0;
+    std::string last_tape_;
+    void drawClassicBottom(const RenderState& st);
     void drawArchiveBottom(const RenderState& st);
     void drawDashboard(const RenderState& st);
     void drawReader(const RenderState& st);

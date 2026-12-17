@@ -1,17 +1,17 @@
 {
   "schema_version": 1,
-  "version": "3.0.1",
-  "generated_at_utc": "2026-12-14T06:55:02Z",
+  "version": "4.0",
+  "generated_at_utc": "2026-12-17T11:56:36Z",
   "codebase": {
     "cpp_files": 22,
-    "cpp_lines": 9142,
-    "python_files": 22,
-    "python_lines": 6696,
-    "total_lines": 15838
+    "cpp_lines": 9717,
+    "python_files": 24,
+    "python_lines": 6905,
+    "total_lines": 16622
   },
   "script": {
-    "zh_source_sha256": "07a97a6917d3d8944bc361af4b5c2c331ee400f3d91c7f25c14379ed9c5a43eb",
-    "zh_table_sha256": "7d9120c79a374877461bd06f7335dd512fa8aacf6634e4e3b6bfdc0381ac1249",
+    "zh_source_sha256": "81cdda0e77b84f16043e1f2b072d29fb9bbb5220f2dc89c511a86a8b396f7569",
+    "zh_table_sha256": "b3bf1be143c6c66b15b3830a9eb132e454db4f4be988c0ba65854ef4f3ee09a4",
     "zbin_version": 2,
     "instructions": 17514,
     "zbin_bytes": 214322,
@@ -38,18 +38,19 @@
     "vid_bytes": 24417051,
     "font_pages": 3,
     "font_sizes": 4,
-    "font_glyphs": 11008,
+    "font_glyphs": 11004,
     "font_atlas_ram_mib": 3.0,
-    "font_t3x_bytes": 2011267,
-    "font_bin_bytes": 209188
+    "font_t3x_bytes": 2010511,
+    "font_bin_bytes": 209112
   },
   "artifacts": {
-    "sha256": "252d1399dca98ea063f22f5e8e51b0db4eb01b8f14e7f0c38ce35aa9a7f10b5f",
-    "cia_bytes": 162583488,
-    "cia_mib": 155.05,
-    "3dsx_bytes": 161393036,
-    "3dsx_mib": 153.92,
-    "elf_bytes": 762560,
+    "sha256": "d9665f7551e8687eb5ba4af30ec7ce1310ffdbe9803dea03dc918552918c2728",
+    "cia_bytes": 162599872,
+    "cia_mib": 155.07,
+    "3dsx_bytes": 161416220,
+    "3dsx_sha256": "c38fb94307537a0a90bd48db1f8d1b8622dac3c3fff2eb45696e6719e3ff630d",
+    "3dsx_mib": 153.94,
+    "elf_bytes": 783040,
     "banner_bytes": 141280,
     "banner_within_256k": true
   },

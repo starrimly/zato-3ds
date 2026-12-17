@@ -1,6 +1,7 @@
 #include "audio_engine.h"
 #include <3ds.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -14,7 +15,7 @@ constexpr int BGM_CH = 0;
 constexpr int SFX_CH_BASE = 3;
 static constexpr int kSfxPoolSize = 4;
 constexpr int SFX_CH_LAST = SFX_CH_BASE + kSfxPoolSize - 1;
-constexpr int BGM_BUFFERS = 4;
+constexpr int BGM_BUFFERS = 6;
 constexpr size_t PCM_BUF_SAMPLES = 4 * 1017;
 constexpr size_t PCM_STRIDE = (PCM_BUF_SAMPLES * 4 + 31) & ~size_t(31);
 constexpr size_t CSND_RING_HALF_SAMPLES = 16 * 1017;
@@ -107,6 +108,7 @@ struct StreamState {
     bool loop = true;
     bool playing = false;
     bool eof = false;
+    int next_buffer = 0;
     ndspWaveBuf bufs[BGM_BUFFERS];
     uint8_t* linear_mem = nullptr;
     std::vector<uint8_t> block_scratch;
@@ -114,7 +116,8 @@ struct StreamState {
     // CSND ring-buffer streaming state
     u64 csnd_start_tick = 0;
     u64 csnd_suspend_tick = 0;
-    int csnd_last_half = 0;
+    u64 csnd_refilled = 0; // absolute count, including full ring revolutions
+    u32 csnd_ticks_per_frame = 0;
     int csnd_drain_halves = 0;
 };
 
@@ -133,6 +136,22 @@ struct SfxSlot {
 };
 
 StreamState g_bgm;
+// The pump samples the playing window, never the future end of the decode queue.
+// One ARM word keeps the 16-bit timestamp and Q15 amplitude coherent.
+std::atomic<unsigned> meter_q15{0};
+static unsigned meterClock() { return unsigned(svcGetSystemTick() >> 18) & 0xffffu; }
+static void publishLevel(unsigned value) {
+    meter_q15.store((meterClock()<<16) | std::min(value,32768u));
+}
+unsigned pcmRms(const int16_t* pcm, size_t count, const int16_t* right = nullptr) {
+    if (!count) return 0;
+    uint64_t sum = 0;
+    for (size_t i = 0; i < count; ++i) {
+        sum += pcm[i] * pcm[i];
+        if (right) sum += right[i] * right[i];
+    }
+    return unsigned(std::sqrt(float(sum) / (right ? count * 2 : count)));
+}
 SfxSlot     g_sfx[kSfxPoolSize];
 uint32_t    g_sfx_seq = 0;
 u64 g_last_tick = 0;
@@ -363,20 +382,31 @@ bool fillNdspBuffer(StreamState& st, int idx) {
     return true;
 }
 
-size_t fillCsndHalf(StreamState& st, int half_idx, bool stereo_channels) {
+// csndPlaySound programs a whole-number divider of the ARM11 clock / 4.
+// 24 kHz becomes 24007.15 Hz. Nominal-rate scheduling loses a half-ring
+// after ~38 minutes, even if every decode completes on time.
+u32 csndTicksPerFrame(u32 rate) {
+    return 4u * std::clamp<u32>(CSND_TIMER(rate), 0x42, 0xffff);
+}
+
+constexpr size_t CSND_CHUNK = 4 * 1017;
+static_assert(CSND_RING_HALF_SAMPLES % CSND_CHUNK == 0);
+constexpr size_t CSND_GUARD = 512; // let both stereo channels leave the span
+
+size_t fillCsndSpan(StreamState& st, size_t offset, size_t frames, bool stereo_channels) {
     if (!st.linear_mem) return false;
     int16_t* ring_l = reinterpret_cast<int16_t*>(st.linear_mem);
     int16_t* ring_r = reinterpret_cast<int16_t*>(st.linear_mem + CSND_RING_BYTES);
-    int16_t* dst_l = ring_l + half_idx * CSND_RING_HALF_SAMPLES;
-    int16_t* dst_r = ring_r + half_idx * CSND_RING_HALF_SAMPLES;
+    int16_t* dst_l = ring_l + offset;
+    int16_t* dst_r = ring_r + offset;
 
     size_t total_frames = 0;
     if (!st.eof && st.fp && st.playing) {
         if (st.wav.channels == 2) {
-            if (st.interleave_scratch.size() < CSND_RING_HALF_SAMPLES * 2) {
-                st.interleave_scratch.resize(CSND_RING_HALF_SAMPLES * 2);
+            if (st.interleave_scratch.size() < frames * 2) {
+                st.interleave_scratch.resize(frames * 2);
             }
-            total_frames = decodeStreamFrames(st, st.interleave_scratch.data(), CSND_RING_HALF_SAMPLES);
+            total_frames = decodeStreamFrames(st, st.interleave_scratch.data(), frames);
             if (stereo_channels) {
                 for (size_t i = 0; i < total_frames; ++i) {
                     dst_l[i] = st.interleave_scratch[i * 2 + 0];
@@ -390,27 +420,34 @@ size_t fillCsndHalf(StreamState& st, int half_idx, bool stereo_channels) {
                 }
             }
         } else {
-            total_frames = decodeStreamFrames(st, dst_l, CSND_RING_HALF_SAMPLES);
+            total_frames = decodeStreamFrames(st, dst_l, frames);
         }
-        if (total_frames < CSND_RING_HALF_SAMPLES && !st.loop) {
+        if (total_frames < frames && !st.loop) {
             st.eof = true;
         }
     }
 
-    if (total_frames < CSND_RING_HALF_SAMPLES) {
-        size_t rem = CSND_RING_HALF_SAMPLES - total_frames;
+    if (total_frames < frames) {
+        size_t rem = frames - total_frames;
         memset(dst_l + total_frames, 0, rem * sizeof(int16_t));
         if (stereo_channels && st.wav.channels == 2) {
             memset(dst_r + total_frames, 0, rem * sizeof(int16_t));
         }
     }
 
+    // Flush whole cache lines without changing neighbouring samples.
+    const size_t begin = offset & ~size_t(15);
+    const size_t bytes = (((offset + frames + 15) & ~size_t(15)) - begin) * sizeof(int16_t);
     AudioDeviceGuard device;
-    CSND_FlushDataCache(dst_l, CSND_RING_HALF_SAMPLES * sizeof(int16_t));
+    CSND_FlushDataCache(ring_l + begin, bytes);
     if (stereo_channels && st.wav.channels == 2) {
-        CSND_FlushDataCache(dst_r, CSND_RING_HALF_SAMPLES * sizeof(int16_t));
+        CSND_FlushDataCache(ring_r + begin, bytes);
     }
     return total_frames;
+}
+
+size_t fillCsndHalf(StreamState& st, int half, bool stereo) {
+    return fillCsndSpan(st, half * CSND_RING_HALF_SAMPLES, CSND_RING_HALF_SAMPLES, stereo);
 }
 
 } // namespace
@@ -613,6 +650,7 @@ void AudioEngine::doStopMusicLocked() {
         fclose(g_bgm.fp);
         g_bgm.fp = nullptr;
     }
+    meter_q15 = 0;
     g_bgm.playing = false;
     g_bgm.eof = false;
     g_bgm.cursor = 0;
@@ -659,6 +697,7 @@ void AudioEngine::shutdown() {
         for (SfxSlot& slot : g_sfx) resetSfxSlot(slot);
     }
 
+    meter_q15 = 0;
     g_bgm.playing = false;
     g_bgm.eof = false;
     g_bgm.cursor = 0;
@@ -711,6 +750,8 @@ bool AudioEngine::playMusic(uint32_t audio_id, uint32_t fade_ms, bool loop) {
     FILE* f = fopen(manifest_[audio_id].c_str(), "rb");
     if (!f) return false;
 
+    // Amortize RomFS calls across multiple 1 KiB ADPCM blocks.
+    setvbuf(f, nullptr, _IOFBF, 16 * 1024);
     if (!parseWav(f, g_bgm.wav) || g_bgm.wav.channels == 0 || g_bgm.wav.channels > 2 ||
         (g_bgm.wav.format_tag == 0x0011 &&
          (g_bgm.wav.channels != 2 || g_bgm.wav.block_align < 8))) {
@@ -719,6 +760,7 @@ bool AudioEngine::playMusic(uint32_t audio_id, uint32_t fade_ms, bool loop) {
     }
     fseek(f, g_bgm.wav.data_offset, SEEK_SET);
     g_bgm.fp = f;
+    g_bgm.next_buffer = 0;
     g_bgm.cursor = 0;
     g_bgm.loop = loop;
     g_bgm.playing = true;
@@ -778,7 +820,8 @@ bool AudioEngine::playMusic(uint32_t audio_id, uint32_t fade_ms, bool loop) {
                           ring_l, ring_l, static_cast<u32>(CSND_RING_BYTES));
         }
         g_bgm.csnd_start_tick = svcGetSystemTick();
-        g_bgm.csnd_last_half = 0;
+        g_bgm.csnd_refilled = 0;
+        g_bgm.csnd_ticks_per_frame = csndTicksPerFrame(g_bgm.wav.sample_rate);
         g_bgm.csnd_drain_halves = 0;
         return true;
     }
@@ -946,11 +989,34 @@ void AudioEngine::setSoundVolume(float vol) {
     }
 }
 
+float AudioEngine::musicLevel() const {
+    unsigned packet=meter_q15.load();
+    if (((meterClock()-(packet>>16)) & 0xffffu)>64) return 0.f;
+    return (packet & 0xffffu) * music_vol_ * music_gain_ / 32768.f;
+}
+bool AudioEngine::streamThreadActive() const { return g_stream_thread != nullptr; }
+bool AudioEngine::musicFileOpen() const {
+    StreamLockGuard guard(&g_stream_lock);
+    return g_bgm.fp != nullptr;
+}
+
 void AudioEngine::pumpBgm() {
     StreamLockGuard guard(&g_stream_lock);
     if (!initialized_ || suspended_ || !g_bgm.playing || g_bgm_stop_request) return;
 
     if (backend_ == AudioBackendKind::Ndsp) {
+        unsigned level = 0;
+        for (const auto& buf : g_bgm.bufs) {
+            if (buf.status != NDSP_WBUF_PLAYING) continue;
+            const size_t pos = ndspChnGetSamplePos(BGM_CH);
+            if (pos < buf.nsamples && buf.status == NDSP_WBUF_PLAYING) {
+                const auto* pcm = static_cast<const int16_t*>(buf.data_vaddr);
+                const size_t channels = g_bgm.wav.channels;
+                level = pcmRms(pcm + pos * channels, std::min<size_t>(512, buf.nsamples-pos)*channels);
+            }
+            break;
+        }
+        publishLevel(level);
         // Sample before resubmitting. A successful refill would hide an empty queue.
         const bool drained = queueEmpty(g_bgm);
         if (drained && g_bgm.eof) {
@@ -959,28 +1025,43 @@ void AudioEngine::pumpBgm() {
         }
         if (drained && g_bgm.loop) ++underrun_count_;
         for (int i = 0; i < BGM_BUFFERS && !g_bgm.eof; ++i) {
-            if (drained || g_bgm.bufs[i].status == NDSP_WBUF_DONE)
-                fillNdspBuffer(g_bgm, i);
+            // A delayed pump may cross the ring boundary. Refill in playback order.
+            const int slot = g_bgm.next_buffer;
+            if (!drained && g_bgm.bufs[slot].status != NDSP_WBUF_DONE) break;
+            if (!fillNdspBuffer(g_bgm, slot)) break;
+            g_bgm.next_buffer = (slot + 1) % BGM_BUFFERS;
         }
     } else if (backend_ == AudioBackendKind::Csnd) {
         u64 now_tick = svcGetSystemTick();
         u64 elapsed_ticks = (now_tick >= g_bgm.csnd_start_tick) ? (now_tick - g_bgm.csnd_start_tick) : 0;
-        u64 played_samples = (elapsed_ticks * static_cast<u64>(g_bgm.wav.sample_rate)) / SYSCLOCK_ARM11;
-        int cur_half = static_cast<int>((played_samples / CSND_RING_HALF_SAMPLES) & 1u);
-        if (cur_half != g_bgm.csnd_last_half) {
-            int finished_half = g_bgm.csnd_last_half;
-            g_bgm.csnd_last_half = cur_half;
-            bool stereo_ch = (g_bgm.wav.channels == 2 && csnd_bgm_ch_r_ >= 0);
-            if (!g_bgm.eof) {
-                fillCsndHalf(g_bgm, finished_half, stereo_ch);
-            } else {
-                fillCsndHalf(g_bgm, finished_half, stereo_ch); // zero-fill trailing silence
-                g_bgm.csnd_drain_halves++;
-                if (g_bgm.csnd_drain_halves >= 2) {
-                    g_bgm_stop_request = true;
-                }
-            }
+        u64 played_samples = elapsed_ticks / g_bgm.csnd_ticks_per_frame;
+        const size_t pos = played_samples % CSND_RING_SAMPLES;
+        auto* pcm = reinterpret_cast<const int16_t*>(g_bgm.linear_mem) + pos;
+        publishLevel(pcmRms(pcm, std::min<size_t>(512, CSND_RING_SAMPLES-pos),
+                           g_bgm.wav.channels == 2 && csnd_bgm_ch_r_ >= 0 ? pcm + CSND_RING_SAMPLES : nullptr));
+        // Spread the work across eight spans instead of decoding a whole
+        // half in a burst. Preserve half-based draining for non-looping audio.
+        const size_t span = g_bgm.loop ? CSND_CHUNK : CSND_RING_HALF_SAMPLES;
+        const u64 slots = CSND_RING_SAMPLES / span;
+        const u64 due = played_samples > CSND_GUARD ? (played_samples - CSND_GUARD) / span : 0;
+        if (due <= g_bgm.csnd_refilled) return;
+        // Reserve decode and cache flush time before DMA reaches the next span.
+        const u64 current = (played_samples + CSND_GUARD) / span;
+        if (current - g_bgm.csnd_refilled >= slots) {
+            // Never overwrite the active span after a long scheduling stall.
+            const u64 missed = current - g_bgm.csnd_refilled - slots + 1;
+            underrun_count_ += static_cast<u32>(missed);
+            g_bgm.csnd_refilled += missed;
         }
+        // One span per wakeup. Re-read the playhead before any catch-up work.
+        if (g_bgm.csnd_refilled >= due) return;
+        const size_t offset = (g_bgm.csnd_refilled % slots) * span;
+        const bool stereo = g_bgm.wav.channels == 2 && csnd_bgm_ch_r_ >= 0;
+        const bool draining = g_bgm.eof;
+        const size_t written = fillCsndSpan(g_bgm, offset, span, stereo);
+        ++g_bgm.csnd_refilled;
+        if (g_bgm.loop && written != span) ++underrun_count_;
+        if (draining && ++g_bgm.csnd_drain_halves >= 2) g_bgm_stop_request = true;
     }
 }
 
@@ -1047,6 +1128,7 @@ void AudioEngine::onSuspend() {
     StreamLockGuard guard(&g_stream_lock);
     if (suspended_) return;
     suspended_ = true;
+    meter_q15 = 0;
     AudioDeviceGuard device;
     if (backend_ == AudioBackendKind::Ndsp) {
         ndspChnSetPaused(BGM_CH, true);

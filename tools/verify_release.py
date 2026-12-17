@@ -17,13 +17,13 @@ def main():
     report = (DIST / "build_metrics.json").read_bytes()
     check(report == (ROOT / "docs/build_metrics.json").read_bytes(), "different build reports")
     data = json.loads(report)
-    check(data["version"] == "3.0.1", "release version")
+    check(data["version"] == "4.0", "release version")
     probe = (DIST / "azahar-v3-audio-probe.log").read_text("utf8").splitlines()
     tracks = (ROOT / "tools/vm_headless_test/bgm_tracks.txt").read_text("utf8").splitlines()
     engine = hashlib.sha256((ROOT / "source_engine/src/audio_engine.cpp").read_bytes()).hexdigest()
     check(len(set(tracks)) == len(tracks) == 38 and len(probe) == 40 and probe[0].startswith(engine)
           and probe[1:-1] == [name + " zero_padding=0" for name in tracks]
-          and probe[-1].endswith("tracks=38 halves=760 NDSP=4x4068 CSND=16272 zero_padding=0"), "BGM probe")
+          and probe[-1].endswith("tracks=38 halves=760 NDSP=6x4068 CSND=16272 zero_padding=0"), "BGM probe")
     thumbs = json.loads((ROOT / "baked_romfs/thumb_index.json").read_text("utf8"))["thumbs"]
     textures = json.loads((ROOT / "baked_romfs/tex_index.json").read_text("utf8"))["items"]
     check({t["tex_id"] for t in thumbs} == {t["id"] for t in textures if t["baked_size"][0] >= 380}
@@ -32,6 +32,9 @@ def main():
     digest = hashlib.sha256(cia.read_bytes()).hexdigest()
     size = cia.stat().st_size
     check(size and size == artifacts["cia_bytes"] and digest == artifacts["sha256"], "CIA")
+    dsx = DIST / "zato-3ds.3dsx"
+    check(dsx.stat().st_size == artifacts["3dsx_bytes"] > 0 and
+          hashlib.sha256(dsx.read_bytes()).hexdigest() == artifacts["3dsx_sha256"], "3DSX")
     check((DIST / "SHA256SUMS.txt").read_text("ascii") == f"{digest}  {cia.name}\n", "SHA256SUMS")
     readme = (ROOT / "README.md").read_text("utf8")
     check(readme.count("<!-- metrics -->") == readme.count("<!-- /metrics -->") == 1, "README markers")
@@ -52,7 +55,8 @@ def main():
     check(data["gates"]["gate1_binary_verified"] and data["gates"]["gate2_headless_vm_passed"], "gates")
     for gate, proof in [(1, ["[CIA-WIN GATE1 OK]", "prio=48", "sha256=" + digest]),
                         (2, [probe[-1], "previous page, settings and modal isolation OK", "menu touch zones and thumbnails OK", "[GATE2] rich word wrap OK", "[GATE2] nw 3 pages OK",
-                             "[GATE2 PASS] cold process", "manual + auto + completion flag OK",
+                             "mono recovery and slider isolation OK", "400px default and all screen modes OK",
+                             "library=38 stamps=3ff", "20 quick loads OK", "[GATE2 PASS] cold process", "manual + auto + completion flag OK",
                              "school=1 cafe=1", "poetry cards 2 + 2", "ended=1"])]:
         log = (DIST / f"gate{gate}.log").read_text("utf8")
         check(log.strip().endswith("exit_code=0") and "FAIL" not in log and

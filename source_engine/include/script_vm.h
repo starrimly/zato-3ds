@@ -88,6 +88,10 @@ public:
     // settings.bin (magic 'ZSET', CRC32-protected, atomic rename).
     bool loadSettings();
     bool saveSettings() const;
+    std::vector<uint32_t> musicLibrary() const;
+    void recordReading(float dt);
+    bool saveJournal() const;
+    bool loadJournal();
     bool hasSettingsFile() const;
     void setSaveRoot(const std::string& root) { save_root_ = root; }
     const std::string& saveRoot() const { return save_root_; }
@@ -163,6 +167,9 @@ private:
     uint32_t max_pc_ = 0;
 
     bool chapter_save_pending_ = false;
+    std::vector<uint8_t> read_bits_;
+    float sub_ms_ = 0;
+    unsigned idle_ms_ = 0, last_read_pc_ = 0;
     AudioEngine* audio_    = nullptr;
     Renderer*    renderer_ = nullptr;
     std::string  save_root_ = "sdmc:/3ds/zato-3ds";

@@ -112,8 +112,8 @@ UI_STRINGS = [
     ("first_lang_hint", "Press [L] anytime in-game to switch", "游戏中按 [L] 切换语言"),
     ("first_lang_sample", "Did you know that our Sun is a very unusual star?", "你知道吗？太阳是颗很不寻常的星。"),
     ("opt_bottom_style", "BOTTOM PANEL", "下屏风格"),
-    ("style_archive", "SOVIET ARCHIVE", "苏联档案副屏"),
-    ("style_grid", "QUICK GRID", "快捷面板"),
+    ("style_archive", "SOVIET ARCHIVE", "苏联档案"),
+    ("style_grid", "QUICK GRID", "九宫格"),
     ("opt_font_size", "TEXT SIZE", "文字大小"),
     ("font_std", "STANDARD (12px)", "标准 (12px)"),
     ("font_large", "LARGE (14px)", "大字 (14px)"),
@@ -162,6 +162,9 @@ UI_STRINGS = [
     ("movie_sub", "Subtitles", "切换字幕"),
     ("movie_skip", "Skip opening", "跳过片头"),
     ("follow", "Auto", "跟随"),
+    ("style_radio", "RADIO", "电台"),
+    ("style_apply", "A APPLY", "A 应用"),
+    ("style_hint", "When the lower screen is free", "下屏空闲时显示"),
 ]
 
 UI_INDEX = {k: i for i, (k, _en, _zh) in enumerate(UI_STRINGS)}

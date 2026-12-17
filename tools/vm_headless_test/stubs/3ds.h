@@ -42,7 +42,10 @@ struct LightLock {};
 struct LightEvent {};
 inline void gfxInitDefault() {}
 inline void gfxExit() {}
-inline void gfxSet3D(bool) {}
-inline void gfxSetWide(bool) {}
+enum class TestDisplay { Unknown, Mono, Stereo, Wide };
+inline TestDisplay testDisplay = TestDisplay::Unknown;
+inline float testSlider = 1.f;
+inline void gfxSet3D(bool on) { testDisplay = on ? TestDisplay::Stereo : TestDisplay::Mono; }
+inline void gfxSetWide(bool on) { testDisplay = on ? TestDisplay::Wide : TestDisplay::Mono; }
 inline void gspWaitForVBlank() {}
-inline float osGet3DSliderState() { return 1; }
+inline float osGet3DSliderState() { return testSlider; }

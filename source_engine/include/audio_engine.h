@@ -59,6 +59,9 @@ public:
     void onSuspend();
     void onResume();
 
+    float musicLevel() const;
+    bool streamThreadActive() const;
+    bool musicFileOpen() const;
     uint32_t getUnderrunCount() const { return underrun_count_; }
 
 private:

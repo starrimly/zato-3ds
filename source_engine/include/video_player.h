@@ -38,6 +38,8 @@ public:
     uint32_t elapsedMs() const { return elapsed_ms_; }
     float progress() const { return progress_; }
 
+    int openFiles() const { return int(vid_fp_ != nullptr) + int(wav_fp_ != nullptr); }
+    bool workerActive() const { return decode_thread_ != nullptr; }
 private:
     static constexpr int kSlots = 6;
     static constexpr int kNdspBufs = 4;

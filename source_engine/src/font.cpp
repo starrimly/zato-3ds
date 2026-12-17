@@ -13,10 +13,7 @@ inline bool isCJK(uint32_t cp) {
            (cp >= 0xFF00 && cp <= 0xFFEF) || (cp >= 0x3000 && cp <= 0x303F);
 }
 
-// CJK kinsoku (避头尾): closing punctuation may never start a line, opening
-// punctuation may never end one. The wrap loop hangs forbidden line-start
-// punctuation on the previous line and pulls trailing opening punctuation
-// down to the next line together with its content.
+// Treat opening marks, their base character and closing marks as a single wrap unit.
 inline bool isNoLineStartPunct(uint32_t cp) {
     switch (cp) {
         case 0x3001: // 、
@@ -338,10 +335,11 @@ void FontAtlas::wrap(const std::string& utf8, int size_idx, float max_w, std::ve
                 auto* g = glyphFor(si, cp);
                 float w = g ? g->adv64/64.f : 0;
                 if (cp == ' ') { emit(); gap = w; continue; }
-                if (cp >= 0x2e80) emit();
+                if (!word.empty() && (isCJK(cp) || isCJK(word.back().cp) ||
+                    isNoLineEndPunct(cp) || isNoLineStartPunct(word.back().cp)) &&
+                    !isNoLineStartPunct(cp) && !isNoLineEndPunct(word.back().cp)) emit();
                 word.push_back({cp, w, &r});
                 wordWidth += w;
-                if (cp >= 0x2e80) emit();
             }
         }
         emit();
@@ -358,6 +356,8 @@ void FontAtlas::wrap(const std::string& utf8, int size_idx, float max_w, std::ve
         std::string para = utf8.substr(start, (nl == std::string::npos ? utf8.size() : nl) - start);
         std::vector<uint32_t> cps;
         utf8Decode(para, cps);
+        bool cjk = false;
+        for (auto cp : cps) if (isCJK(cp)) { cjk = true; break; }
 
         std::string line;
         float line_w = 0.0f;
@@ -409,10 +409,28 @@ void FontAtlas::wrap(const std::string& utf8, int size_idx, float max_w, std::ve
             bool is_space = (cps[i] == ' ');
             if (is_space) {
                 while (j < cps.size() && cps[j] == ' ') ++j;
-            } else if (isCJK(cps[i])) {
-                j = i + 1;
+            } else if (!cjk && cps[i] != 0x2026 && cps[i] != 0x2014) {
+                // Keep English quotes, apostrophes and terminal punctuation with the word.
+                while (j < cps.size() && cps[j] != ' ') ++j;
+            } else if (cps[i] == 0x2026 || cps[i] == 0x2014) {
+                j = i+1;
+                if (j < cps.size() && cps[j] == cps[i]) ++j;
             } else {
-                while (j < cps.size() && cps[j] != ' ' && !isCJK(cps[j])) ++j;
+                while (j < cps.size() && isNoLineEndPunct(cps[j])) ++j;
+                if (j < cps.size()) {
+                    if (isCJK(cps[j]) || isNoLineStartPunct(cps[j])) ++j;
+                    else while (j < cps.size() && cps[j] != ' ' && !isCJK(cps[j]) &&
+                                !isNoLineEndPunct(cps[j]) &&
+                                (!isNoLineStartPunct(cps[j]) || cps[j] == 0x2019)) ++j;
+                }
+                while (j < cps.size() && isNoLineStartPunct(cps[j])) {
+                    if (j+2 < cps.size() && (cps[j]==0x2026 || cps[j]==0x2014) &&
+                        cps[j]==cps[j+1] && cps[j]==cps[j+2]) break;
+                    ++j;
+                }
+                // Keep the final two ideographs together if the last would stand alone.
+                if (j+1 == cps.size() && isCJK(cps[i]) && isCJK(cps[j]) &&
+                    !isNoLineStartPunct(cps[j-1]) && max_w > 4*cpWidth(cps[j])) ++j;
             }
             float tw = 0.0f;
             for (size_t k = i; k < j; ++k) tw += cpWidth(cps[k]);
@@ -425,7 +443,10 @@ void FontAtlas::wrap(const std::string& utf8, int size_idx, float max_w, std::ve
                 i = j;
                 continue;
             }
-            if (line_w > 0.0f && line_w + tw > max_w) breakBefore(cps[i]);
+            if (line_w > 0.0f && line_w + tw > max_w) {
+                if (!cjk || cps[i] == 0x2026 || cps[i] == 0x2014) flush();
+                else breakBefore(cps[i]);
+            }
             if (tw > max_w) {
                 // very long token: break per character
                 for (size_t k = i; k < j; ++k) {

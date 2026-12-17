@@ -635,10 +635,12 @@ def main() -> None:
         instructions.append((op, flags, a0, a1, a2))
         return len(instructions) - 1
 
+    source_map = []
     for fname in STORY_FILES:
         ops = ir.get(fname, [])
         for op in ops:
             kind = op["op"]
+            source_map.append((fname, op, len(instructions)))
 
             if kind == "label":
                 name = op["name"]
@@ -858,6 +860,19 @@ def main() -> None:
                 m_movie = RE_PY_MOVIE.search(src)
                 if m_movie:
                     emit(OP_MOVIE, 0, 0, movie_id(m_movie.group(1)), 0)
+
+    if "--experience" in sys.argv:
+        import csv
+        audit = ROOT / "dist" / "performance.csv"
+        audit.parent.mkdir(exist_ok=True)
+        with audit.open("w", encoding="utf-8-sig", newline="") as output:
+            writer = csv.writer(output)
+            writer.writerow(["chapter","line","op","who","cue","pc","instructions","normal","skip","save","video"])
+            stops = [row[2] for row in source_map[1:]] + [len(instructions)]
+            for (fname, node, start), stop in zip(source_map, stops):
+                cue = next((node[k] for k in ("expr","image","text","source","id","name") if k in node), "")
+                writer.writerow([fname, node.get("line"), node["op"], node.get("who"), str(cue)[:120],
+                                 start if stop > start else "", instructions[start:stop], "未测","未测","",""])
 
     emit(OP_END_GAME, 0, 0, 0, 0)
 

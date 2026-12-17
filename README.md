@@ -12,7 +12,7 @@
   <img alt="Platform: All 6 3DS/2DS Models" src="https://img.shields.io/badge/Platform-All%206%203DS%2F2DS%20Models-A33A3A?style=flat-square">
   <img alt="Engine: Custom C++17 & libctru" src="https://img.shields.io/badge/Engine-Custom%20C%2B%2B17%20%26%20libctru-335C81?style=flat-square">
   <img alt="Languages: EN / ZH / Bilingual" src="https://img.shields.io/badge/Text-EN%20%2F%20ZH%20%2F%20Bilingual%20100%25-8C5A2B?style=flat-square">
-  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v3.0.1"><img alt="Release: v3.0.1" src="https://img.shields.io/badge/Release-v3.0.1-E8D47A?style=flat-square"></a>
+  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v4.0"><img alt="Release: v4.0" src="https://img.shields.io/badge/Release-v4.0-E8D47A?style=flat-square"></a>
   <a href="LICENSE"><img alt="License: MIT (Code Only)" src="https://img.shields.io/badge/License-MIT%20%28Code%20Only%29-2F6B4F?style=flat-square"></a>
 </p>
 
@@ -21,8 +21,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v3.0.1">Download v3.0.1</a> ·
-  <a href="docs/RELEASE_v3.0.1.md">v3.0.1 Notes</a> ·
+  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v4.0">Download v4.0</a> ·
+  <a href="docs/RELEASE_v4.0.md">v4.0 Notes</a> ·
   <a href="docs/ENGINE_V3.md">Engine Notes</a> ·
   <a href="https://store.steampowered.com/app/4122860/">Original Game on Steam</a>
 </p>
@@ -33,26 +33,39 @@ An unofficial native Nintendo 3DS and 2DS port of FERRY’s Soviet closed-city m
 
 Instead of wrapping Ren'Py, this project compiles the entire 10-chapter game into a custom bytecode VM and renders it through a from-scratch **C++17 + `libctru` / `Citro2D`** engine tuned for dual-screen handheld reading. The upper screen frames winter 1986 in optional stereoscopic 3D or crisp 800 × 240 wide mode; the touch screen becomes a live **Soviet shortwave radio & archive console** tracking the current broadcast, story date, and chapter progress.
 
+## New in v4.0
+
+The default shortwave radio now follows the music with a five-segment level meter. Preview the quick grid or Soviet archive in Settings, then press **A** to apply or **B** to cancel.
+
+| Feature | How to use it |
+| --- | --- |
+| Focus mode | Press **Down** in the story to hide persistent controls. Press again to restore them. Dialogue and translated poems remain visible. |
+| Reading archive | Press **X** at the title for reading time, unique lines, last chapter and ten chapter stamps. |
+| Music room | After completing the story, press **Y** at the title. Browse 38 tracks with Left/Right, press **A** to pause, **Y** to toggle repeat and **B** to return. |
+| Cropped top screen | Hold **SELECT** alone at the title menu to restore 400 × 240 2D. This is the default for new profiles. |
+
+Existing saves carry over. The separate reading journal at `/3ds/zato-3ds/reading.bin` starts counting when you first use v4.0.
+
 ## Highlights
 
 - **Dual-Screen Reading & Radio Console** — Keep classic ADV text on top, or press **SELECT** to move dialogue to the touch screen and give artwork the full upper display. Toggle between **Cinema** presentation (typewriter audio, vignette, speaker highlight) and **Clean Original** mode at any time.
 - **Instant EN / ZH / Bilingual Switching** — 100% coverage across all **11,951 dialogue entries** (11,975 script strings), validated against English character names and rich-text tags. Press **L** to cycle English, Simplified Chinese, or stacked EN+ZH; hold **R** to peek at the other language without breaking your flow.
 - **Faithful Staging, Opening Video & Russian Poetry** — Full 30 fps upright opening video with independent toggleable subtitles (**X** on/off, **L** language) and A/V clock sync; both original Russian poetry recordings preserved with timed verse cards on the lower screen in Chinese and bilingual modes; stacked-expression compositing fixed so overlapping portraits never wash out.
 - **Built for All 6 Hardware Models** — Automatically adapts to Old 3DS/2DS (`400 × 240`, Compact memory tier), New 2DS XL (`800 × 240` wide mode), and stereoscopic 3D models with live 3D slider depth. Dedicated thumbnail sheets (`260` pre-baked `.t3x`) keep Save/Load and Gallery browsing light on Old 3DS VRAM.
-- **Lock-Safe Gapless Audio (v3.0.1)** — 4-buffer NDSP streaming (`4 × 4068` frames) aligned to IMA-ADPCM block boundaries, shared NDSP/CSND device locking across threads, and `16272`-frame CSND half-rings verified at **0 inserted silence frames** across all 38 looping BGM tracks.
+- **Audio playback** uses six 4,068-frame NDSP buffers. CSND follows the hardware clock divider and avoids overwriting samples about to play. All 38 looping tracks passed the host decoder test.
 - **Real Automated Verification Gates** — Every build passes Gate 1 (byte-for-byte CIA RomFS & ExHeader audit across 887 files) and Gate 2 (host C++ headless VM walking all 17,514 instructions, cold-process save/load round-trips, rich-text word-wrap, `{nw}` pagination, and BGM loop probes).
 
 ## By the Numbers
 
-| Area | Verified Scope (`v3.0.1` Build) |
+| Area | Verified Scope (`v4.0` Build) |
 | --- | --- |
-| **Custom Codebase** | **15,838 lines** — 22 C++17 engine files (9,142 LOC) + 22 Python compiler/baker/gate tools (6,696 LOC) |
+| **Custom Codebase** | **16,622 lines** — 22 C++17 engine files (9,717 LOC) + 24 Python compiler/baker/gate tools (6,905 LOC) |
 | **Compiled Script VM** | **17,514 bytecode ops** (`.zbin v2`, 214 KB) · 10 chapters · 13 animations · 46 gallery entries · 0 missing assets |
-| **Localization & Typography** | **11,951 dialogue / 11,975 total strings** (100% ZH) · **11,008 glyphs** (CJK/Latin/Cyrillic) in **3 × A8 atlases (3.0 MiB RAM)** |
+| **Localization & Typography** | **11,951 dialogue / 11,975 total strings** (100% ZH) · **11,004 glyphs** (CJK/Latin/Cyrillic) in **3 × A8 atlases (3.0 MiB RAM)** |
 | **Baked Media** | **528** ETC1 `.t3x` textures (**209** native `800 × 240` wide) · **260** save/gallery thumbnails · **82** WAVs (**38** gapless BGM loops) · 3D HOME banner (`141,280 B`) |
 | **Hardware Benchmark** | **59.8 FPS median** (59.5–59.9 FPS across 10 prologue/Ch.1 samples on New 3DS XL, `v3.0.0`); opening played **1,741 frames** with 0 late frames logged |
 
-## Controls (`v3.0.1`)
+## Controls (`v4.0`)
 
 | Screen | Controls |
 | --- | --- |
@@ -79,7 +92,7 @@ Steam Ren'Py Assets (.rpa / .rpyc / audio / video)
    source_engine/ (Native C++17 · libctru · Citro2D · NDSP/CSND)
    ├─ ScriptVM       17,514-op bytecode interpreter, rollback stack, CRC-checked saves
    ├─ Renderer       Adaptive 2D / 800px Wide / Stereoscopic 3D, rich-text word wrap, dual-screen radio UI
-   ├─ AudioEngine    Threaded 4-buffer NDSP & block-aligned CSND streaming with shared device lock
+   ├─ AudioEngine    Threaded 6-buffer NDSP & block-aligned CSND streaming with shared device lock
    └─ VideoPlayer    Hardware-timed 30 fps playback with independent subtitle track
 ```
 
@@ -109,12 +122,12 @@ Gate 2 runs compiled VM, text, audio-decoder, and layout code on the host with d
 
 ## Release file
 
-[Download v3.0.1 CIA](https://github.com/starrimly/zato-3ds/releases/download/v3.0.1/zato-3ds.cia) · [SHA256SUMS.txt](https://github.com/starrimly/zato-3ds/releases/download/v3.0.1/SHA256SUMS.txt)
+[Download v4.0 CIA](https://github.com/starrimly/zato-3ds/releases/download/v4.0/zato-3ds.cia) · [SHA256SUMS.txt](https://github.com/starrimly/zato-3ds/releases/download/v4.0/SHA256SUMS.txt)
 
 <!-- metrics -->
 11,951 dialogue entries · 11,975 total strings · 528 textures · 3 A8 pages · 141,280 B banner
 
-zato-3ds.cia · 162,583,488 B · SHA256 `252d1399dca98ea063f22f5e8e51b0db4eb01b8f14e7f0c38ce35aa9a7f10b5f`
+zato-3ds.cia · 162,599,872 B · SHA256 `d9665f7551e8687eb5ba4af30ec7ce1310ffdbe9803dea03dc918552918c2728`
 <!-- /metrics -->
 
 Verify with `Get-FileHash .\zato-3ds.cia -Algorithm SHA256` against `SHA256SUMS.txt` before installing. See [build_metrics.json](docs/build_metrics.json) for the full machine-generated breakdown. For hardware frame profiling, copy `/3ds/zato-3ds/audit_log.txt` from your SD card and run `python tools/frame_stats.py dist/audit_log.txt`.

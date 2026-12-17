@@ -69,7 +69,7 @@ struct SettingsFile {
     uint8_t  lang_mode;
     uint8_t  subtitle_dock;
     uint8_t  screen_mode;
-    uint8_t  bottom_style; // 0 = archive subscreen, 1 = quick grid
+    uint8_t  bottom_style; // 0 = radio, 1 = quick grid, 2 = Soviet archive
     uint8_t  font_size;    // 0 = 14px, 1 = 16px
     uint8_t  depth_level;  // 0 = 0.6x, 1 = 1.0x, 2 = 1.35x
     uint8_t  text_speed;   // 0 = Standard (45cps), 1 = Slow (25cps), 2 = Fast (90cps), 3 = Instant (0)
@@ -256,6 +256,17 @@ std::string slotPath(const std::string& save_root, int slot) {
 }
 } // namespace
 
+static std::string visibleCaption(const std::string& text) {
+    std::string result;
+    bool tag = false;
+    for (char c : text) {
+        if (c == '{') tag = true;
+        if (!tag) result += c;
+        if (c == '}') tag = false;
+    }
+    return result;
+}
+
 void parseTimedText(const std::string& raw, std::string& clean_out,
                     std::vector<TextEvent>& events_out) {
     clean_out.clear();
@@ -330,8 +341,8 @@ bool ScriptVM::loadSettings() {
 
         state_.lang_mode = static_cast<LangMode>(std::min<uint32_t>(sf.lang_mode, 2));
         state_.subtitle_dock = static_cast<SubtitleDock>(std::min<uint32_t>(sf.subtitle_dock, 1));
-        state_.screen_mode = static_cast<uint8_t>(std::min<uint32_t>(sf.screen_mode, 1));
-        state_.bottom_style = static_cast<uint8_t>(std::min<uint32_t>(sf.bottom_style, 1));
+        state_.screen_mode = static_cast<uint8_t>(std::min<uint32_t>(sf.screen_mode, 2));
+        state_.bottom_style = static_cast<uint8_t>(std::min<uint32_t>(sf.bottom_style, 2));
         state_.font_size = static_cast<uint8_t>(std::min<uint32_t>(sf.font_size, 1));
         state_.depth_level = static_cast<uint8_t>(std::min<uint32_t>(sf.depth_level, 2));
         state_.text_speed = static_cast<uint8_t>(std::min<uint32_t>(sf.text_speed, 3));
@@ -355,7 +366,7 @@ bool ScriptVM::loadSettings() {
 
         state_.lang_mode = static_cast<LangMode>(std::min<uint32_t>(sf.lang_mode, 2));
         state_.subtitle_dock = static_cast<SubtitleDock>(std::min<uint32_t>(sf.subtitle_dock, 1));
-        state_.screen_mode = static_cast<uint8_t>(std::min<uint32_t>(sf.screen_mode, 1));
+        state_.screen_mode = static_cast<uint8_t>(std::min<uint32_t>(sf.screen_mode, 2));
         state_.music_vol = clampf(sf.music_vol, 0.0f, 1.0f, 0.85f);
         state_.sound_vol = clampf(sf.sound_vol, 0.0f, 1.0f, 1.00f);
         state_.auto_delay = clampf(sf.auto_delay, 0.2f, 5.0f, 2.2f);
@@ -374,6 +385,74 @@ bool ScriptVM::loadSettings() {
     return true;
 }
 
+std::vector<uint32_t> ScriptVM::musicLibrary() const {
+    std::vector<uint32_t> ids;
+    if (!state_.cleared) return ids;
+    for (const auto& ins : code_)
+        if (ins.op == OpCode::PLAY_MUSIC && (ins.flags & 1) && ins.arg1 < snd_manifest_.size() &&
+            std::find(ids.begin(), ids.end(), ins.arg1) == ids.end()) ids.push_back(ins.arg1);
+    return ids;
+}
+
+// Optional sidecar. A bit per SAY instruction counts rereads only once.
+struct JournalHeader {
+    uint32_t magic, instructions, elapsed, stamps, chapter;
+};
+
+bool ScriptVM::saveJournal() const {
+    auto it = std::find(chapter_names_.begin(), chapter_names_.end(), state_.last_read);
+    JournalHeader h{0x314a415a, instructionCount(), state_.read_ms, state_.stamps,
+                    uint32_t(it - chapter_names_.begin())};
+    std::vector<uint8_t> data(sizeof(h)+read_bits_.size()+4);
+    memcpy(data.data(), &h, sizeof(h));
+    memcpy(data.data()+sizeof(h), read_bits_.data(), read_bits_.size());
+    uint32_t crc = crc32Update(0,data.data(),data.size()-4);
+    memcpy(data.data()+data.size()-4,&crc,4);
+    return commitSaveFile(save_root_+"/reading.bin", data);
+}
+
+bool ScriptVM::loadJournal() {
+    std::vector<uint8_t> data;
+    JournalHeader h;
+    uint32_t crc;
+    if (!readWholeFile(save_root_+"/reading.bin",data) || data.size()!=sizeof(h)+read_bits_.size()+4) return false;
+    memcpy(&h,data.data(),sizeof(h));
+    memcpy(&crc,data.data()+data.size()-4,4);
+    if (h.magic!=0x314a415a || h.instructions!=instructionCount() ||
+        crc!=crc32Update(0,data.data(),data.size()-4)) return false;
+    memcpy(read_bits_.data(),data.data()+sizeof(h),read_bits_.size());
+    state_.read_ms=h.elapsed;
+    state_.stamps=h.stamps;
+    state_.last_read=h.chapter<chapter_names_.size()?chapter_names_[h.chapter]:"";
+    state_.read_lines=0;
+    for (auto b:read_bits_) state_.read_lines+=__builtin_popcount(b);
+    return true;
+}
+
+void ScriptVM::recordReading(float dt) {
+    auto& s=state_;
+    if (s.show_menu || s.show_backlog || s.preview_style>=0 || !waiting_for_input_ ||
+        ended_ || !pc_ || pc_>code_.size() || code_[pc_-1].op!=OpCode::SAY) return;
+    auto chapter=std::find(chapter_names_.begin(),chapter_names_.end(),s.current_chapter);
+    unsigned idx=unsigned(chapter-chapter_names_.begin());
+    if (chapter!=chapter_names_.end() && idx<32 && !(s.stamps & (1u<<idx))) {
+        s.stamps |= 1u<<idx;
+        if (!s.fast_skip && !s.immersive) s.stamp_time=.85f;
+    }
+    if (s.fast_skip || s.hide_ui || dt<=0 || dt>.1f) return;
+    if (last_read_pc_!=pc_) { idle_ms_=0; last_read_pc_=pc_; }
+    if (idle_ms_>=60000) return;
+    sub_ms_+=dt*1000;
+    unsigned ms=unsigned(sub_ms_);
+    sub_ms_-=ms;
+    idle_ms_+=ms;
+    s.read_ms+=std::min<unsigned>(ms,UINT32_MAX-s.read_ms);
+    s.last_read=s.current_chapter;
+    auto& bits=read_bits_[(pc_-1)/8];
+    unsigned mask=1u<<((pc_-1)%8);
+    if (!(bits&mask)) { bits|=mask; ++s.read_lines; }
+}
+
 bool ScriptVM::saveSettings() const {
     ensureSaveDirs(save_root_);
     SettingsFile sf{};
@@ -381,8 +460,8 @@ bool ScriptVM::saveSettings() const {
     sf.version = kSettingsVersion;
     sf.lang_mode = static_cast<uint8_t>(std::min<uint32_t>(static_cast<uint32_t>(state_.lang_mode), 2));
     sf.subtitle_dock = static_cast<uint8_t>(std::min<uint32_t>(static_cast<uint32_t>(state_.subtitle_dock), 1));
-    sf.screen_mode = std::min<uint8_t>(state_.screen_mode, 1);
-    sf.bottom_style = std::min<uint8_t>(state_.bottom_style, 1);
+    sf.screen_mode = std::min<uint8_t>(state_.screen_mode, 2);
+    sf.bottom_style = std::min<uint8_t>(state_.bottom_style, 2);
     sf.font_size = std::min<uint8_t>(state_.font_size, 1);
     sf.depth_level = std::min<uint8_t>(state_.depth_level, 2);
     sf.pad = (!state_.cinema) | (state_.keyclick << 1) | (!state_.vignette << 2) | (!state_.focus << 3) | (state_.cleared << 4);
@@ -529,6 +608,8 @@ bool ScriptVM::init(const char* romfs_prefix, AudioEngine* audio, Renderer* rend
     refreshSlotStatus();
     restart();
     loadSettings();
+    read_bits_.assign((code_.size()+7)/8, 0);
+    loadJournal();
     logLine("[vm] ready: %u instructions, %u chapters, %u anims, %u gallery",
             static_cast<unsigned>(code_.size()), static_cast<unsigned>(chapter_pcs_.size()),
             static_cast<unsigned>(anims_.size()), static_cast<unsigned>(gallery_.entries.size()));
@@ -796,7 +877,12 @@ void ScriptVM::handleSay(const ScriptInstruction& ins, uint32_t pc_index, bool s
         if (state_.speaker_zh.empty()) state_.speaker_zh = speakers_zh_.get(spk);
         if (ins.arg2 < 0xFFFFu) state_.side_tex = ins.arg2;
         state_.text_en += prefix_en + clean_en;
-        state_.text_zh += prefix_zh + clean_zh;
+        // A multilingual title can repeat the same translation on its second line.
+        if (state_.text_centered && newline && visibleCaption(clean_zh) == visibleCaption(state_.text_zh)) {
+            ev_zh.clear();
+        } else {
+            state_.text_zh += prefix_zh + clean_zh;
+        }
         const uint32_t shift_en = static_cast<uint32_t>(prev_en + utf8CharCount(prefix_en));
         const uint32_t shift_zh = static_cast<uint32_t>(prev_zh + utf8CharCount(prefix_zh));
         events_en_.clear();
@@ -806,7 +892,7 @@ void ScriptVM::handleSay(const ScriptInstruction& ins, uint32_t pc_index, bool s
     }
 
     state_.text_centered = extend ? state_.text_centered : ((ins.flags & kSayFlagCentered) != 0);
-    say_no_wait_ = extend ? (say_no_wait_ || no_wait) : no_wait;
+    say_no_wait_ = no_wait; // {nw} applies only to the current fragment.
 
     // Match Ren'Py per-character NVL semantics: NVL characters (who == "n" / extend)
     // automatically show NVL mode, while any ADV / centered character automatically
@@ -1197,6 +1283,16 @@ void ScriptVM::advance(bool force_skip) {
         auto_timer_ = 0;
         return;
     }
+    // Centered dialogue ends at dismissal, even when SHOW/PAUSE follows without WINDOW HIDE.
+    if (state_.text_centered && !(pc_ < code_.size() && code_[pc_].op == OpCode::SAY &&
+                                  (code_[pc_].flags & kSayFlagExtend))) {
+        state_.text_centered = false;
+        state_.text_en.clear();
+        state_.text_zh.clear();
+        state_.page = 0;
+        state_.pages = 1;
+        ++state_.say_seq;
+    }
     say_no_wait_ = false;
     pending_movie_id_ = kNoTex;
     waiting_for_input_ = false;
@@ -1475,6 +1571,7 @@ bool ScriptVM::loadSlot(int slot) {
     state_.nvl_alpha = state_.nvl_visible ? 1.0f : 0.0f;
     state_.window_visible = hdr.window_visible != 0;
     state_.window_alpha = state_.window_visible ? 1.0f : 0.0f;
+    state_.reset_meter = true;
     state_.date_visible = hdr.date_visible && hdr.date_str < 7;
     state_.date_str = (hdr.date_str < 7) ? hdr.date_str : kNoTex;
     state_.nvl_lines.clear();

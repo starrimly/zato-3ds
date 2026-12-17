@@ -53,14 +53,31 @@ namespace {
 // Typewriter reveal: EN and ZH carry independent character cursors so a long
 // translation can never cut the other language short. Once reveal_done (or
 // fast_skip) is set both strings are shown in full.
-void revealTruncate(const RenderState& st, std::string& en, std::string& zh) {
-    en = st.text_en;
-    zh = st.text_zh;
-    if (st.reveal_done || st.fast_skip) return;
-    const size_t en_n = static_cast<size_t>(std::max(0.0f, st.reveal_en_chars));
-    const size_t zh_n = static_cast<size_t>(std::max(0.0f, st.reveal_zh_chars));
-    en = utf8Prefix(st.text_en, en_n);
-    zh = utf8Prefix(st.text_zh, zh_n);
+std::string visibleText(const std::string& src) {
+    std::string out;
+    bool tag=false;
+    for (char c:src) {
+        if (c=='{') tag=true;
+        if (!tag) out+=c;
+        if (c=='}') tag=false;
+    }
+    return out;
+}
+
+// Wrap the complete sentence, including styled runs, before revealing glyphs.
+void revealBlock(TextBlock& block, size_t count, const std::string& source) {
+    const auto plain=visibleText(source);
+    size_t offset=0, before=0;
+    for (auto& line:block.lines) {
+        const auto text=visibleText(line);
+        auto start=plain.find(text,offset);
+        if (start!=std::string::npos) {
+            before+=utf8CharCount(plain.substr(offset,start-offset));
+            offset=start+text.size();
+        }
+        line=utf8Prefix(line,count>before?count-before:0);
+        before+=utf8CharCount(text);
+    }
 }
 } // namespace
 
@@ -73,18 +90,10 @@ bool Renderer::init(const UiText* ui, const HardwareProfile& hw) {
     gfxInitDefault();
     can_wide_ = hw_.supports_wide;
     can_3d_ = hw_.supports_3d;
-    // Decide the initial stereoscopic / wide mode once, up front, so the very
-    // first presented frame already matches the physical 3D slider position.
-    float slider = can_3d_ ? osGet3DSliderState() : 0.0f;
-    bool want_3d = can_3d_ && (slider > 0.08f);
-    is_3d_ = want_3d;
-    wide_mode_ = can_wide_ && !want_3d;
+    // Start in mono before restoring saved wide/stereo preferences.
+    is_3d_ = wide_mode_ = false;
     mode_debounce_ = 0;
-    // gfxSet3D() / gfxSetWide() both write the same gfxTopMode byte: never call
-    // both or the second overwrites the first (MODE_3D -> MODE_2D).
-    if (is_3d_)          gfxSet3D(true);
-    else if (wide_mode_) gfxSetWide(true);
-    else                 gfxSet3D(false);
+    gfxSet3D(false);
 
     C3D_Init(C3D_DEFAULT_CMDBUF_SIZE);
     C2D_Init(8192);
@@ -205,11 +214,11 @@ void Renderer::clearBootBuffers() {
     }
 }
 
-void Renderer::setWideMode(bool wide) {
+void Renderer::setWideMode(bool wide, bool mono) {
     if (!can_wide_) wide = false;
-    if (wide_mode_ == wide && is_3d_ == (can_3d_ && !wide)) return;
+    if (wide_mode_ == wide && is_3d_ == (can_3d_ && !wide && !mono)) return;
     wide_mode_ = wide;
-    is_3d_ = can_3d_ && !wide;
+    is_3d_ = can_3d_ && !wide && !mono;
     // Mutually exclusive: one gfxTopMode write only (0=2D, 1=3D, 2=WIDE).
     if (is_3d_)          gfxSet3D(true);
     else if (wide_mode_) gfxSetWide(true);
@@ -222,7 +231,7 @@ void Renderer::setWideMode(bool wide) {
 void Renderer::applyConfig(const RenderState& st) {
     const float slider = can_3d_ ? osGet3DSliderState() : 0.0f;
     const bool want_wide = (st.screen_mode == 1) || (slider <= 0.08f);
-    setWideMode(want_wide);
+    setWideMode(want_wide && st.screen_mode != 2, st.screen_mode == 2);
 }
 
 void Renderer::setManifests(std::vector<std::string> tex, std::vector<std::string> thumb) {
@@ -821,12 +830,15 @@ const Renderer::DialogueLayoutCache& Renderer::getDialogueLayout(const RenderSta
     dlg_cache_.zh = TextBlock{};
 
     const std::vector<int> px = (st.font_size == 1) ? std::vector<int>{14} : std::vector<int>{12};
-    const int max_lines = (show_en && show_zh) ? 2 : 4;
-    std::string en_text, zh_text;
-    revealTruncate(st, en_text, zh_text);
-    if (show_en) dlg_cache_.en = layoutText(en_text, text_w, max_lines, px);
-    if (show_zh) dlg_cache_.zh = layoutText(zh_text, text_w, max_lines, px);
-    pageText(dlg_cache_.en, dlg_cache_.zh, st.page, max_lines, dlg_cache_.pages);
+    const int max_lines = (show_en && show_zh) ? (st.text_centered ? 4 : 2) : 4;
+    const bool shared=show_en && show_zh && !st.text_centered;
+    if (show_en) dlg_cache_.en = layoutText(st.text_en, text_w, max_lines, px);
+    if (show_zh) dlg_cache_.zh = layoutText(st.text_zh, text_w, max_lines, px);
+    if (!st.reveal_done && !st.fast_skip) {
+        revealBlock(dlg_cache_.en,en_c,st.text_en);
+        revealBlock(dlg_cache_.zh,zh_c,st.text_zh);
+    }
+    pageText(dlg_cache_.en, dlg_cache_.zh, st.page, max_lines, dlg_cache_.pages, shared);
     st.pages = dlg_cache_.pages;
     dlg_cache_.total_h = dlg_cache_.en.height + dlg_cache_.zh.height +
                          ((dlg_cache_.en.height > 0.0f && dlg_cache_.zh.height > 0.0f) ? 3.0f : 0.0f);
@@ -1228,6 +1240,15 @@ void Renderer::drawTop(C3D_RenderTarget* target, const RenderState& st, const Ui
     font_.setWideMode(wide_mode_);
     C2D_TargetClear(target, COL_BG);
     C2D_SceneBegin(target);
+    if (st.preview_style >= 0) {
+        const int si = font_.sizeIndex(14);
+        const int styles[] = {UI_STYLE_RADIO, UI_STYLE_GRID, UI_STYLE_ARCHIVE};
+        font_.drawCentered(200,78,si,ui(styles[st.preview_style],st.lang_mode),COL_AMBER,.4f);
+        font_.drawCentered(200,110,si,"<   >      " + ui(UI_STYLE_APPLY,st.lang_mode) + "      " + ui(UI_BACK,st.lang_mode),COL_WHITE,.4f);
+        if (st.poem || st.subtitle_dock == SubtitleDock::BOTTOM_SCREEN)
+            font_.drawCentered(200,144,font_.sizeIndex(12),ui(UI_STYLE_HINT,st.lang_mode),COL_MUTED,.4f);
+        return;
+    }
     const float img_shift = eye * 3.5f;
     const float img_x = -8.0f + img_shift;
     const float img_w = kTopW + 16.0f;
@@ -1335,6 +1356,76 @@ void Renderer::drawFooter(const std::string& hint) {
     font_.drawCentered(kBotW * 0.5f, kBotH - font_.lineHeight(si) - 4.0f, si, hint, COL_MUTED, 0.30f);
 }
 
+void Renderer::drawClassicBottom(const RenderState& st) {
+    // Soviet archive. Keep the original seal and frame.
+    drawHeader(st);
+    const int si12 = font_.sizeIndex(12);
+    const int si14 = font_.sizeIndex(14);
+
+    // Central CRT archive frame
+    const float fx = 14.0f, fy = 34.0f, fw = kBotW - 28.0f, fh = 158.0f;
+    C2D_DrawRectSolid(fx, fy, 0.22f, fw, fh, C2D_Color32(12, 12, 15, 200));
+    drawNineSlice(GUI_FRAME, fx, fy, fw, fh, 14.0f, 14.0f, 12.0f, 12.0f, 0.24f, 0.85f);
+    regions_.push_back({fx, fy, fw, fh, TA_NEXT});
+
+    // Episode seal (luminance-keyed ep1/ep2/ep3)
+    int ep_slot = GUI_EP1;
+    if (st.current_chapter.find("ep2") != std::string::npos) ep_slot = GUI_EP2;
+    else if (st.current_chapter.find("ep3") != std::string::npos) ep_slot = GUI_EP3;
+    if (gui_tex_[ep_slot]) {
+        C2D_Image ep = C2D_SpriteSheetGetImage(gui_tex_[ep_slot], 0);
+        float s = std::min(140.0f / ep.subtex->width, 44.0f / ep.subtex->height);
+        C2D_DrawImageAt(ep, (kBotW - ep.subtex->width * s) * 0.5f, fy + 14.0f, 0.28f, nullptr, s, s);
+    } else {
+        font_.drawCentered(kBotW * 0.5f, fy + 26.0f, si14,
+                           st.current_chapter.empty() ? "VORKUTA-5" : st.current_chapter,
+                           COL_AMBER, 0.28f);
+    }
+
+    char date[24] = "1986";
+    if (st.date_str < 7) snprintf(date,sizeof(date),"%02u.12.1986",unsigned(st.date_str+19));
+    font_.drawCentered(160,fy+70,si14,date,COL_WHITE,.3f);
+    float fraction = std::clamp(st.progress,0.f,1.f);
+    C2D_DrawRectSolid(48,fy+104,.27f,224,1,COL_LINE);
+    if (fraction > 0) C2D_DrawRectSolid(48,fy+104,.28f,roundf(224*fraction),1,COL_AMBER);
+    char status[48];
+    snprintf(status,sizeof(status),"%s    %d%%",st.fast_skip ? ">>" : st.auto_play ? "AUTO" : "A  >",int(100*fraction));
+    font_.drawCentered(160,fy+120,si12,status,COL_AMBER,.3f);
+
+    // Bottom 34px single-row 6-action film dock (also ensures Old 3DS/2DS ZL/ZR parity)
+    struct DockBtn { int label; const char* key; uint32_t action; bool active; };
+    const DockBtn dock[6] = {
+        {UI_BTN_LANG,  "L",   TA_LANG,  false},
+        {UI_DOCK_BOT_BTN, "SEL", TA_DOCK, false},
+        {UI_BTN_QSAVE, "ZL",  TA_QSAVE, false},
+        {UI_BTN_QLOAD, "ZR",  TA_QLOAD, false},
+        {UI_BTN_LOG,   "X",   TA_LOG,   false},
+        {UI_BTN_MENU,  "STA", TA_MENU,  false},
+    };
+    C2D_DrawRectSolid(0.0f, 200.0f, 0.26f, kBotW, 40.0f, C2D_Color32(10, 10, 12, 232));
+    C2D_DrawRectSolid(0.0f, 200.0f, 0.27f, kBotW, 1.0f, COL_LINE);
+    const float bw = 50.0f, gap = 2.0f, sx = 5.0f;
+    for (int i = 0; i < 6; ++i) {
+        float bx = sx + i * (bw + gap);
+        regions_.push_back({bx, 204.0f, bw, 32.0f, dock[i].action});
+        C2D_DrawRectSolid(bx, 204.0f, 0.28f, bw, 32.0f, COL_BTN);
+        drawFrame(bx, 204.0f, bw, 32.0f, dock[i].active ? COL_AMBER : COL_LINE, 1.0f, 0.29f);
+        font_.drawCentered(bx + bw * 0.5f, 207.0f, si12, ui(dock[i].label, st.lang_mode), COL_WHITE, 0.30f);
+        font_.drawCentered(bx + bw * 0.5f, 221.0f, si12, dock[i].key, COL_AMBER, 0.30f);
+    }
+}
+
+static std::string trackLabel(const std::string& path) {
+    if (path.empty()) return "—";
+    std::string name=path.substr(path.find_last_of('/')+1);
+    auto dot=name.rfind('.');
+    if (dot!=std::string::npos) name.resize(dot);
+    if (name.size()>=4 && (name.compare(name.size()-4,4,"_mp3")==0 ||
+                           name.compare(name.size()-4,4,"_ogg")==0)) name.resize(name.size()-4);
+    std::replace(name.begin(),name.end(),'_',' ');
+    return name;
+}
+
 void Renderer::drawArchiveBottom(const RenderState& st) {
     int si = font_.sizeIndex(12);
     auto paper = COL_WHITE;
@@ -1353,32 +1444,29 @@ void Renderer::drawArchiveBottom(const RenderState& st) {
     C2D_DrawRectSolid(20,40,.31f,roundf(st.progress*280),1,COL_AMBER);
 
     drawFrame(20,88,280,60,COL_LINE,1,.25f);
-    std::string name = st.tape.empty() ? "—" : st.tape.substr(st.tape.find_last_of('/')+1);
-    auto ext = name.rfind('_');
-    if (ext != std::string::npos) name.resize(ext);
-    for (auto& c : name) if (c == '_') c = ' ';
-    while (font_.measure(name,si)>176 && !name.empty()) name.pop_back();
+    std::string name = trackLabel(st.tape);
+    if (font_.measure(name,si)>176) {
+        while (!name.empty() && font_.measure(name+"...",si)>176)
+            name=utf8Prefix(name,utf8CharCount(name)-1);
+        name+="...";
+    }
     font_.draw(32,100,si,name,paper,.3f);
     snprintf(buf,sizeof(buf),"4625.%d kHz", disturbed ? int(4+3*sinf(t*1.57f)) : 0);
     font_.draw(32,120,si,disturbed ? buf : "4625 kHz",COL_MUTED,.3f);
-    for (int i=0;i<5;++i) {
-        float target = st.tape.empty() || st.music_vol == 0 ? 1.f : 16+8*sinf(t*1.8f+i)+6*sinf(t*2.2f+i*3);
-        levels_[i] += (target-levels_[i])*std::clamp(st.frame_ms/280.f,0.f,1.f);
-        float h = std::max(1.f,roundf(levels_[i]));
-        C2D_DrawRectSolid(232+12*i,132-h,.32f,8,h,accent);
-    }
+    for (int i=0;i<5;++i)
+        C2D_DrawRectSolid(232+12*i,110,.32f,8,16,meter_ > .015f+i*.2f ? accent : COL_LINE);
     if (st.date_str < 7) snprintf(buf,sizeof(buf),"%02u.12.1986",unsigned(st.date_str+19));
     else snprintf(buf,sizeof(buf),"1986");
     font_.draw(20,196,si,buf,COL_AMBER,.3f);
     font_.drawRight(300,196,si,"// ЗАТО ВОРКУТА-5",paper,.3f);
-    // Keep the tape face quiet, with a small key legend for each touch zone.
+    // The tape face itself is inert.
     const auto ink = withAlpha(COL_WHITE, .64f);
     font_.draw(20, 50, si, "[L] " + ui(UI_BTN_LANG, st.lang_mode), ink, .32f);
-    font_.draw(20, 70, si, "[START] " + ui(UI_BTN_MENU, st.lang_mode), ink, .32f);
+    font_.draw(160, 50, si, "[START] " + ui(UI_BTN_MENU, st.lang_mode), ink, .32f);
     font_.draw(20, 176, si, "[X] " + ui(UI_BTN_LOG, st.lang_mode), ink, .32f);
-    regions_.push_back({12,8,296,56,TA_LANG});
-    regions_.push_back({12,66,296,90,TA_MENU});
-    regions_.push_back({12,168,296,52,TA_LOG});
+    regions_.push_back({16,44,112,32,TA_LANG});
+    regions_.push_back({156,44,144,32,TA_MENU});
+    regions_.push_back({16,162,112,32,TA_LOG});
 }
 
 void Renderer::drawDashboard(const RenderState& st) {
@@ -1412,7 +1500,14 @@ void Renderer::drawDashboard(const RenderState& st) {
         } else if (i == 7) {
             active = st.hide_ui;
         }
-        drawButton(x, y, 96.0f, 48.0f, ui(btns[i].label, st.lang_mode), sub, active, true, btns[i].action);
+        const char* keys[] = {"L","SEL","R","ZL","ZR","Y","X","B","START"};
+        if (i >= 2) sub = i == 5 && active ? ui(UI_STATUS_ON,st.lang_mode) : keys[i];
+        const bool enabled = i != 4 || st.slot_exists[0];
+        if (enabled) regions_.push_back({x,y,96,48,btns[i].action});
+        drawFrame(x,y,96,48,active ? COL_AMBER : COL_LINE,1,.32f);
+        font_.draw(x+8,y+6,font_.sizeIndex(14),ui(btns[i].label,st.lang_mode),
+                   enabled ? COL_WHITE : COL_MUTED,.35f);
+        font_.draw(x+8,y+26,font_.sizeIndex(12),sub,active ? COL_AMBER : COL_MUTED,.35f);
     }
     drawFooter(ui(UI_HINT_GAME, st.lang_mode));
 }
@@ -1434,11 +1529,13 @@ void Renderer::drawReader(const RenderState& st) {
     const std::vector<int> en_px = (st.font_size == 1) ? std::vector<int>{14} : std::vector<int>{12};
     const std::vector<int> zh_px = (st.font_size == 1) ? std::vector<int>{14} : std::vector<int>{12};
     TextBlock en, zh;
-    std::string en_text, zh_text;
-    revealTruncate(st, en_text, zh_text);
-    if (show_en) en = layoutText(en_text, kBotW - 24.0f, 6, en_px);
-    if (show_zh) zh = layoutText(zh_text, kBotW - 24.0f, 6, zh_px);
-    pageText(en, zh, st.page, show_en && show_zh ? 4 : 8, st.pages);
+    if (show_en) en = layoutText(st.text_en, kBotW - 24.0f, 6, en_px);
+    if (show_zh) zh = layoutText(st.text_zh, kBotW - 24.0f, 6, zh_px);
+    if (!st.reveal_done && !st.fast_skip) {
+        revealBlock(en,size_t(std::max(0.f,st.reveal_en_chars)),st.text_en);
+        revealBlock(zh,size_t(std::max(0.f,st.reveal_zh_chars)),st.text_zh);
+    }
+    pageText(en, zh, st.page, show_en && show_zh ? 4 : 8, st.pages, show_en && show_zh);
     C2D_DrawRectSolid(0, 20.0f, 0.25f, kBotW, 186.0f, C2D_Color32(11, 11, 13, 246));
     regions_.push_back({0, 20.0f, kBotW, 186.0f, TA_NEXT});
 
@@ -1453,6 +1550,7 @@ void Renderer::drawReader(const RenderState& st) {
         y += zh.line_h;
     }
     drawPageBadge(st, 310, 190);
+    if (st.immersive) return;
     // Bottom 28px quick bar: QSave | QLoad | Lang | Top | Menu
     C2D_DrawRectSolid(0, 206.0f, 0.26f, kBotW, 34.0f, C2D_Color32(11, 11, 13, 245));
     C2D_DrawRectSolid(0, 206.0f, 0.27f, kBotW, 1.0f, COL_LINE);
@@ -1562,8 +1660,8 @@ void Renderer::drawSettingsList(const RenderState& st) {
             snprintf(val, sizeof(val), "< %s >", ui(st.subtitle_dock == SubtitleDock::TOP_SCREEN ? UI_DOCK_TOP : UI_DOCK_BOTTOM,
                                                    st.lang_mode).c_str());
         } else if (i == 2) {
-            snprintf(val, sizeof(val), "< %s >", ui(st.bottom_style == 0 ? UI_STYLE_ARCHIVE : UI_STYLE_GRID,
-                                                   st.lang_mode).c_str());
+            snprintf(val, sizeof(val), "< %s >", ui(st.bottom_style == 2 ? UI_STYLE_ARCHIVE :
+                     st.bottom_style == 0 ? UI_STYLE_RADIO : UI_STYLE_GRID, st.lang_mode).c_str());
         } else if (i == 3) {
             snprintf(val, sizeof(val), "< %s >", ui(st.font_size == 0 ? UI_FONT_STD : UI_FONT_LARGE,
                                                    st.lang_mode).c_str());
@@ -1576,7 +1674,7 @@ void Renderer::drawSettingsList(const RenderState& st) {
             int d_id = (st.depth_level == 0) ? UI_DEPTH_SOFT : (st.depth_level == 2 ? UI_DEPTH_DEEP : UI_DEPTH_STD);
             snprintf(val, sizeof(val), "< %s >", can_3d_ ? ui(d_id, st.lang_mode).c_str() : "2D");
         } else if (i == 6) {
-            const char* mode_lbl = !can_wide_ ? "400x240 2D"
+            const char* mode_lbl = (!can_wide_ || st.screen_mode == 2) ? "400x240 2D"
                 : ((st.screen_mode == 0) ? ui(UI_SCREEN_3D, st.lang_mode).c_str() : ui(UI_SCREEN_WIDE, st.lang_mode).c_str());
             snprintf(val, sizeof(val), "< %s >", mode_lbl);
         } else if (i == 10) {
@@ -1828,6 +1926,42 @@ void Renderer::drawSystemMenu(const RenderState& st, const UiState& ui_state, co
 }
 
 void Renderer::drawTitleBottom(const UiState& ui_state, const RenderState& st, const SlotInfo* slots) {
+    const bool en=st.lang_mode==LangMode::EN_ONLY;
+    const bool music=ui_state.title_overlay==TitleOverlay::Music && st.cleared;
+    if (music || ui_state.title_overlay==TitleOverlay::Journal) {
+        const int small=font_.sizeIndex(12), large=font_.sizeIndex(16);
+        char info[80];
+        font_.draw(18,14,large,music?(en?"MUSIC ROOM":"音乐鉴赏"):(en?"READING ARCHIVE":"阅读档案"),COL_AMBER,.3f);
+        C2D_DrawRectSolid(18,40,.3f,284,1,COL_LINE);
+        if (music) {
+            snprintf(info,sizeof(info),"%02u / %02u",st.track_index+1,st.track_count);
+            font_.drawRight(302,16,small,info,COL_MUTED,.3f);
+            font_.drawCentered(160,60,large,trackLabel(st.selection),COL_WHITE,.3f);
+            for(int i=0;i<5;++i)
+                C2D_DrawRectSolid(122+16*i,96,.3f,12,6,meter_>.015f+i*.2f?COL_AMBER:COL_LINE);
+            drawButton(18,118,62,30,"<","",false,true,TA_PREV_PAGE);
+            bool play=st.listening_paused || st.tape.empty();
+            drawButton(86,118,148,30,play?(en?"A Play":"A 播放"):(en?"A Pause":"A 暂停"),"",true,true,TA_MENU_OK);
+            drawButton(240,118,62,30,">","",false,true,TA_NEXT_PAGE);
+            drawButton(86,155,148,28,st.repeat_track?(en?"Y Repeat":"Y 循环"):(en?"Y Once":"Y 单曲"),"",false,true,TA_REPEAT);
+        } else {
+            unsigned sec=st.read_ms/1000;
+            snprintf(info,sizeof(info),"%02u:%02u:%02u",sec/3600,sec/60%60,sec%60);
+            font_.draw(18,54,large,info,COL_WHITE,.3f);
+            snprintf(info,sizeof(info),en?"%u lines":"已读 %u 行",st.read_lines);
+            font_.drawRight(302,55,small,info,COL_WHITE,.3f);
+            font_.draw(18,83,small,std::string(en?"Last   ":"上次   ")+(st.last_read.empty()?"—":st.last_read),COL_MUTED,.3f);
+            for(unsigned i=0;i<10;++i) {
+                float x=18+58*(i%5), y=112+36*(i/5);
+                bool on=st.stamps&(1u<<i);
+                drawFrame(x,y,52,30,on?COL_AMBER:COL_LINE,1,.3f);
+                snprintf(info,sizeof(info),"%02u",i+1);
+                font_.drawCentered(x+26,y+7,small,on?info:"--",on?COL_AMBER:COL_MUTED,.32f);
+            }
+        }
+        drawButton(86,196,148,28,"B  "+ui(UI_BACK,st.lang_mode),"",false,true,TA_MENU_BACK);
+        return;
+    }
     if (ui_state.title_overlay == TitleOverlay::Diagnostics) {
         drawDiagnostics(st);
         return;
@@ -1883,13 +2017,18 @@ void Renderer::drawTitleBottom(const UiState& ui_state, const RenderState& st, c
         drawButton(60.0f, y, 200.0f, 18.0f, ui(items[i], st.lang_mode), "",
                    ui_state.title_cursor == i, enabled, TA_TITLE0 + static_cast<uint32_t>(i));
     }
-    if (ui_state.audio_unavailable) {
-        int ssi = font_.sizeIndex(12);
-        font_.drawCentered(kBotW * 0.5f, kBotH - font_.lineHeight(ssi) - 4.0f, ssi,
-                           ui(UI_AUDIO_NONE, st.lang_mode), COL_ACCENT, 0.35f);
+    const int footer=font_.sizeIndex(12);
+    font_.drawCentered(62,220,footer,en?"X Archive":"X 档案",COL_AMBER,.32f);
+    regions_.push_back({14,216,96,24,TA_JOURNAL});
+    if (st.cleared && !ui_state.audio_unavailable) {
+        font_.drawCentered(160,220,footer,en?"Y Music":"Y 音乐",COL_AMBER,.32f);
+        regions_.push_back({112,216,96,24,TA_MUSIC});
     } else {
-        drawFooter(ui(UI_TITLE_HINT, st.lang_mode));
+        font_.drawCentered(160,220,footer,ui_state.audio_unavailable?
+            (en?"No audio":"无声音"):(en?"A OK":"A 确认"),COL_MUTED,.32f);
     }
+    font_.drawCentered(258,220,footer,en?"L Lang":"L 语言",COL_MUTED,.32f);
+    regions_.push_back({210,216,96,24,TA_LANG});
 }
 
 void Renderer::drawFirstLangBottom(const UiState& ui_state, const RenderState& st) {
@@ -1980,6 +2119,27 @@ void Renderer::drawBottom(const RenderState& st, const UiState& ui_state,
     C2D_SceneBegin(bottom_);
     C2D_DrawRectSolid(0, 0, .04f, kBotW, kBotH, COL_BG);
 
+    if (st.preview_style >= 0) {
+        RenderState sample;
+        sample.lang_mode = st.lang_mode;
+        sample.current_chapter = "Z.A.T.O.";
+        sample.tape = "Radio_01";
+        const auto& view = ui_state.mode == AppMode::Title ? sample : st;
+        if (st.preview_style == 2) drawClassicBottom(view);
+        else if (st.preview_style == 1) drawDashboard(view);
+        else drawArchiveBottom(view);
+        regions_.clear();
+        C2D_DrawRectSolid(0,0,.7f,320,32,COL_BG);
+        const std::string keys[] = {"<", ui(UI_BACK,st.lang_mode), ui(UI_STYLE_APPLY,st.lang_mode), ">"};
+        const uint32_t actions[] = {TA_PREV_PAGE, TA_MENU_BACK, TA_MENU_OK, TA_NEXT_PAGE};
+        for (int i=0;i<4;++i) {
+            float x = i*80.f;
+            regions_.push_back({x,0,80,32,actions[i]});
+            drawFrame(x+2,2,76,28,COL_LINE,1,.72f);
+            font_.drawCentered(x+40,9,font_.sizeIndex(12),keys[i],COL_AMBER,.75f);
+        }
+        return;
+    }
     switch (ui_state.mode) {
         case AppMode::FirstLangSetup:
             drawFirstLangBottom(ui_state, st);
@@ -2000,8 +2160,17 @@ void Renderer::drawBottom(const RenderState& st, const UiState& ui_state,
             else if (st.lang_mode != LangMode::EN_ONLY && st.poem && st.cinema && lines_zh_ && st.poem_text != kNoTex)
                 drawPoem(font_, st.poem, st.poem_seconds, 0, lines_zh_->get(st.poem_text), true);
             else if (st.subtitle_dock == SubtitleDock::BOTTOM_SCREEN) drawReader(st);
+            else if (st.immersive) return;
             else if (st.bottom_style == 1) drawDashboard(st);
+            else if (st.bottom_style == 2) drawClassicBottom(st);
             else drawArchiveBottom(st);
+            if (st.stamp_time>0 && !st.show_menu && !st.show_backlog && !st.immersive &&
+                !st.poem && st.subtitle_dock==SubtitleDock::TOP_SCREEN) {
+                float y=75.f-12.f*std::max(0.f,(st.stamp_time-.7f)/.15f);
+                C2D_DrawRectSolid(82,y,.80f,156,36,COL_BG);
+                drawFrame(82,y,156,36,COL_AMBER,2,.81f);
+                font_.drawCentered(160,y+10,font_.sizeIndex(14),"// "+st.current_chapter,COL_AMBER,.82f);
+            }
             break;
     }
 }
@@ -2014,6 +2183,13 @@ void Renderer::renderFrame(const RenderState& st, const UiState& ui_state,
                            const std::vector<std::string>& chapters,
                            const SlotInfo* slots, const GalleryData* gallery) {
     regions_.clear();
+    if (st.tape.empty() || st.music_vol == 0 || st.tape != last_tape_ || st.reset_meter)
+        meter_ = 0;
+    else {
+        const float target=std::clamp(st.music_level*6.f,0.f,1.f);
+        meter_=std::max(target,meter_-std::max(0.f,st.frame_ms)/250.f);
+    }
+    last_tape_ = st.tape;
     pumpPreload();
     current_scene_ = &st.cur;
     cinema_ = st.cinema;
@@ -2041,7 +2217,7 @@ void Renderer::renderFrame(const RenderState& st, const UiState& ui_state,
               (cinema_ ? smooth(std::min(1.f,(now-cursor_since_)/80.f)) : 1.f);
 
     float slider = can_3d_ ? osGet3DSliderState() : 0.0f;
-    if (can_3d_) {
+    if (can_3d_ && st.screen_mode != 2) {
         // screen_mode == 1 locks sharp 800x240 Wide 2D even if the 3D slider
         // is bumped; screen_mode == 0 (Auto) seamlessly follows the 3D slider
         // with hysteresis (leave 3D < 0.03, enter 3D > 0.08, 8-frame debounce).
