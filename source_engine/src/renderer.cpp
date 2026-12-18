@@ -230,8 +230,10 @@ void Renderer::setWideMode(bool wide, bool mono) {
 
 void Renderer::applyConfig(const RenderState& st) {
     const float slider = can_3d_ ? osGet3DSliderState() : 0.0f;
-    const bool want_wide = (st.screen_mode == 1) || (slider <= 0.08f);
-    setWideMode(want_wide && st.screen_mode != 2, st.screen_mode == 2);
+    // Some emulators present only the left 400 columns of an 800px target.
+    // Both slider positions use 400 logical columns unless Wide is explicit.
+    const bool stereo = st.screen_mode == 0 && slider > 0.08f;
+    setWideMode(st.screen_mode == 1, !stereo);
 }
 
 void Renderer::setManifests(std::vector<std::string> tex, std::vector<std::string> thumb) {
@@ -1297,7 +1299,7 @@ void Renderer::drawTop(C3D_RenderTarget* target, const RenderState& st, const Ui
                 st.video_player->draw(1.0f);
                 if (st.op_sub_mode != 4)
                     subtitles_.draw(font_, st.video_player->elapsedMs(),
-                        st.op_sub_mode ? static_cast<LangMode>(st.op_sub_mode - 1) : st.lang_mode);
+                        st.movieLanguage());
             } else {
                 font_.drawCentered(kTopW * 0.5f, 100.0f, font_.sizeIndex(14), ui(UI_CUTSCENE, st.lang_mode), COL_MUTED, 0.5f);
                 font_.drawCentered(kTopW * 0.5f, 126.0f, font_.sizeIndex(12), ui(UI_PRESS_A, st.lang_mode), COL_MUTED, 0.5f);
@@ -1428,45 +1430,52 @@ static std::string trackLabel(const std::string& path) {
 
 void Renderer::drawArchiveBottom(const RenderState& st) {
     int si = font_.sizeIndex(12);
-    auto paper = COL_WHITE;
     const bool disturbed = st.cinema && ((st.snow_mask & 12) || st.jammed ||
-                                          st.tape.find("/signal_") != std::string::npos);
+                                           st.tape.find("/signal_") != std::string::npos);
     const auto accent = disturbed ? COL_ACCENT : COL_AMBER;
-    const float t = (osGetTime()%60000) * .001f;
-    char buf[80];
-    const char* language = st.lang_mode == LangMode::EN_ONLY ? "EN" :
-                           st.lang_mode == LangMode::ZH_ONLY ? "ZH" : "EN/ZH";
-    snprintf(buf,sizeof(buf),"%s   %s%s", st.current_chapter.c_str(), language, st.auto_play ? "  AUTO" : "");
-    font_.draw(20,16,si,buf,COL_MUTED,.3f);
-    snprintf(buf,sizeof(buf),"%3d%%", int(st.progress*100));
-    font_.drawRight(300,16,si,buf,paper,.3f);
-    C2D_DrawRectSolid(20,40,.3f,280,1,COL_LINE);
-    C2D_DrawRectSolid(20,40,.31f,roundf(st.progress*280),1,COL_AMBER);
-
-    drawFrame(20,88,280,60,COL_LINE,1,.25f);
-    std::string name = trackLabel(st.tape);
-    if (font_.measure(name,si)>176) {
-        while (!name.empty() && font_.measure(name+"...",si)>176)
+    const float drift = disturbed ? 3.f*sinf((osGetTime()%60000)*.00157f) : 0.f;
+    const int large = font_.sizeIndex(14);
+    char buf[64];
+    drawHeader(st);
+    // Shortwave receiver. Each major division represents 5 kHz.
+    C2D_DrawRectSolid(12,32,.21f,296,120,C2D_Color32(24,24,23,255));
+    drawFrame(12,32,296,120,COL_LINE,1,.24f);
+    font_.draw(24,42,si,"SW  /  VORKUTA-5",COL_MUTED,.32f);
+    snprintf(buf,sizeof(buf),"%.1f kHz",4625.f+drift);
+    font_.drawRight(296,40,large,buf,accent,.32f);
+    for (int i=0;i<=50;++i) {
+        const float x=35.f+i*5.f;
+        C2D_DrawRectSolid(x,64,.31f,1,i%5?5:11,i%5?COL_LINE:COL_MUTED);
+        if (i%10==0) {
+            snprintf(buf,sizeof(buf),"%d",4600+i);
+            font_.drawCentered(x,78,si,buf,COL_MUTED,.32f);
+        }
+    }
+    C2D_DrawRectSolid(159+drift*5,60,.35f,2,36,accent);
+    C2D_DrawRectSolid(24,100,.3f,272,1,COL_LINE);
+    std::string name=trackLabel(st.tape);
+    if (font_.measure(name,large)>171) {
+        while (!name.empty() && font_.measure(name+"...",large)>171)
             name=utf8Prefix(name,utf8CharCount(name)-1);
         name+="...";
     }
-    font_.draw(32,100,si,name,paper,.3f);
-    snprintf(buf,sizeof(buf),"4625.%d kHz", disturbed ? int(4+3*sinf(t*1.57f)) : 0);
-    font_.draw(32,120,si,disturbed ? buf : "4625 kHz",COL_MUTED,.3f);
-    for (int i=0;i<5;++i)
-        C2D_DrawRectSolid(232+12*i,110,.32f,8,16,meter_ > .015f+i*.2f ? accent : COL_LINE);
-    if (st.date_str < 7) snprintf(buf,sizeof(buf),"%02u.12.1986",unsigned(st.date_str+19));
+    font_.draw(24,110,large,name,COL_WHITE,.35f);
+    font_.draw(24,131,si,st.auto_play?"AUTO   /   BGM":"BGM",COL_MUTED,.35f);
+    for (int i=0;i<5;++i) {
+        float h=8+5*i;
+        C2D_DrawRectSolid(214+17*i,139-h,.32f,12,h,meter_>.015f+i*.2f?accent:COL_LINE);
+    }
+    const float fraction=std::clamp(st.progress,0.f,1.f);
+    C2D_DrawRectSolid(14,160,.3f,292,2,COL_LINE);
+    if (fraction>0) C2D_DrawRectSolid(14,160,.32f,roundf(292*fraction),2,accent);
+    drawButton(12,172,92,40,ui(UI_BTN_LANG,st.lang_mode),"[L]",false,true,TA_LANG);
+    drawButton(112,172,96,40,ui(UI_BTN_LOG,st.lang_mode),"[X]",false,true,TA_LOG);
+    drawButton(216,172,92,40,ui(UI_BTN_MENU,st.lang_mode),"[START]",false,true,TA_MENU);
+    if (st.date_str<7) snprintf(buf,sizeof(buf),"%02u.12.1986",unsigned(st.date_str+19));
     else snprintf(buf,sizeof(buf),"1986");
-    font_.draw(20,196,si,buf,COL_AMBER,.3f);
-    font_.drawRight(300,196,si,"// ЗАТО ВОРКУТА-5",paper,.3f);
-    // The tape face itself is inert.
-    const auto ink = withAlpha(COL_WHITE, .64f);
-    font_.draw(20, 50, si, "[L] " + ui(UI_BTN_LANG, st.lang_mode), ink, .32f);
-    font_.draw(160, 50, si, "[START] " + ui(UI_BTN_MENU, st.lang_mode), ink, .32f);
-    font_.draw(20, 176, si, "[X] " + ui(UI_BTN_LOG, st.lang_mode), ink, .32f);
-    regions_.push_back({16,44,112,32,TA_LANG});
-    regions_.push_back({156,44,144,32,TA_MENU});
-    regions_.push_back({16,162,112,32,TA_LOG});
+    font_.draw(14,219,si,buf,COL_MUTED,.3f);
+    snprintf(buf,sizeof(buf),"%d%%",int(fraction*100));
+    font_.drawRight(306,219,si,buf,COL_WHITE,.3f);
 }
 
 void Renderer::drawDashboard(const RenderState& st) {
@@ -1660,8 +1669,12 @@ void Renderer::drawSettingsList(const RenderState& st) {
             snprintf(val, sizeof(val), "< %s >", ui(st.subtitle_dock == SubtitleDock::TOP_SCREEN ? UI_DOCK_TOP : UI_DOCK_BOTTOM,
                                                    st.lang_mode).c_str());
         } else if (i == 2) {
-            snprintf(val, sizeof(val), "< %s >", ui(st.bottom_style == 2 ? UI_STYLE_ARCHIVE :
-                     st.bottom_style == 0 ? UI_STYLE_RADIO : UI_STYLE_GRID, st.lang_mode).c_str());
+            const int names[]={UI_STYLE_RADIO,UI_STYLE_GRID,UI_STYLE_ARCHIVE};
+            const auto color=sel ? COL_AMBER : COL_WHITE;
+            font_.drawCentered(151,textY,si,"<",color,.32f);
+            font_.drawCentered(222,textY,si,ui(names[st.bottom_style],st.lang_mode),color,.32f);
+            font_.drawCentered(293,textY,si,">",color,.32f);
+            continue;
         } else if (i == 3) {
             snprintf(val, sizeof(val), "< %s >", ui(st.font_size == 0 ? UI_FONT_STD : UI_FONT_LARGE,
                                                    st.lang_mode).c_str());
@@ -2087,7 +2100,9 @@ void Renderer::drawMovieBottom(const RenderState& st) {
     const unsigned seconds = st.video_player ? st.video_player->elapsedMs() / 1000 : 0;
     char clock[16];
     snprintf(clock, sizeof(clock), "%02u:%02u", seconds / 60, seconds % 60);
-    font_.draw(24, 52, si14, "Z.A.T.O.  /  OP", COL_WHITE, .5f, true);
+    const auto lang = st.movieLanguage();
+    const bool en = lang == LangMode::EN_ONLY;
+    font_.draw(24,52,si14,en ? "Z.A.T.O.  /  OP" : "Z.A.T.O.  /  片头",COL_WHITE,.5f,true);
     font_.drawRight(296, 54, si12, clock, COL_AMBER, .5f);
 
     float prog = (st.video_player) ? st.video_player->progress() : 0.0f;
@@ -2099,12 +2114,12 @@ void Renderer::drawMovieBottom(const RenderState& st) {
         C2D_DrawRectSolid(bar_x, bar_y, 0.45f, roundf(bar_w * prog), bar_h, COL_AMBER);
     }
 
-    const std::string& hint = ui(UI_MOVIE_SKIP_HINT, st.lang_mode);
-    font_.drawCentered(kBotW * 0.5f, 124.0f, si12, hint, COL_MUTED, 0.5f, false);
-    static const int modes[] = {UI_FOLLOW, UI_LANG_EN, UI_LANG_BI, UI_LANG_ZH, UI_OFF};
-    drawButton(16, 160, 140, 48, ui(UI_MOVIE_SUB, st.lang_mode),
-               ui(modes[st.op_sub_mode], st.lang_mode), false, true, TA_MOVIE_SUB);
-    drawButton(164, 160, 140, 48, ui(UI_MOVIE_SKIP, st.lang_mode), "[A]", false, true, TA_MOVIE_SKIP);
+    const int label = en ? UI_LANG_EN : lang == LangMode::BILINGUAL ? UI_LANG_BI : UI_LANG_ZH;
+    drawButton(16,104,288,44,ui(UI_MOVIE_SUB,lang)+"   [X]",
+               ui(st.op_sub_mode==4 ? UI_OFF : UI_STATUS_ON,lang),false,true,TA_MOVIE_TOGGLE);
+    drawButton(16,160,140,48,ui(UI_BTN_LANG,lang)+"   [L]",
+               ui(label,lang),false,true,TA_MOVIE_SUB);
+    drawButton(164,160,140,48,ui(UI_MOVIE_SKIP,lang),"[A]",false,true,TA_MOVIE_SKIP);
 }
 
 void Renderer::drawBottom(const RenderState& st, const UiState& ui_state,
@@ -2164,6 +2179,13 @@ void Renderer::drawBottom(const RenderState& st, const UiState& ui_state,
             else if (st.bottom_style == 1) drawDashboard(st);
             else if (st.bottom_style == 2) drawClassicBottom(st);
             else drawArchiveBottom(st);
+            if (!st.show_menu && !st.show_backlog && !st.immersive &&
+                st.subtitle_dock==SubtitleDock::TOP_SCREEN && !st.poem) {
+                const int names[]={UI_STYLE_RADIO,UI_STYLE_GRID,UI_STYLE_ARCHIVE};
+                drawFrame(94,0,132,24,COL_AMBER,1,.47f);
+                font_.drawCentered(160,4,font_.sizeIndex(12),ui(names[st.bottom_style],st.lang_mode)+"  >",COL_AMBER,.48f);
+                regions_.push_back({94,0,132,26,TA_STYLE});
+            }
             if (st.stamp_time>0 && !st.show_menu && !st.show_backlog && !st.immersive &&
                 !st.poem && st.subtitle_dock==SubtitleDock::TOP_SCREEN) {
                 float y=75.f-12.f*std::max(0.f,(st.stamp_time-.7f)/.15f);
@@ -2186,7 +2208,8 @@ void Renderer::renderFrame(const RenderState& st, const UiState& ui_state,
     if (st.tape.empty() || st.music_vol == 0 || st.tape != last_tape_ || st.reset_meter)
         meter_ = 0;
     else {
-        const float target=std::clamp(st.music_level*6.f,0.f,1.f);
+        // Compress the dynamic range so quiet ambience still moves the meter.
+        const float target=std::clamp(log1pf(st.music_level*90.f)/3.5f,0.f,1.f);
         meter_=std::max(target,meter_-std::max(0.f,st.frame_ms)/250.f);
     }
     last_tape_ = st.tape;
@@ -2230,7 +2253,7 @@ void Renderer::renderFrame(const RenderState& st, const UiState& ui_state,
                 mode_debounce_ = 0;
                 C3D_FrameSync();
                 // Rebuilds targets and flushes both buffers clean (T06a).
-                setWideMode(!want_3d);
+                setWideMode(false, !want_3d);
             }
         } else {
             mode_debounce_ = 0;

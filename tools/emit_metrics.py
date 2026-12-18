@@ -71,7 +71,7 @@ def main() -> None:
 
     metrics = {
         "schema_version": 1,
-        "version": "4.0",
+        "version": "4.1.0",
         "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "codebase": {
             "cpp_files": cpp_files,

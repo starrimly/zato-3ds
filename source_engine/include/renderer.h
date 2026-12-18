@@ -52,7 +52,7 @@ enum TouchAction : uint32_t {
     TA_CREDITS_NEXT = 70, TA_CREDITS_BACK = 71,
     TA_MOVIE_SKIP = 80, TA_LOAD_AUTO = 81, TA_MOVIE_SUB = 82, TA_PREV_PAGE = 83, TA_NEXT_PAGE = 84,
     TA_FIRST_LANG0 = 85, TA_FIRST_LANG1 = 86, TA_FIRST_LANG2 = 87,
-    TA_JOURNAL = 88, TA_MUSIC, TA_REPEAT,
+    TA_JOURNAL = 88, TA_MUSIC, TA_REPEAT, TA_MOVIE_TOGGLE,
     TA_ROW0 = 100, // menu rows: TA_ROW0 + index
 };
 
@@ -166,6 +166,37 @@ struct RenderState {
     // Opening only: follow, EN, bilingual, ZH, off.
     int op_sub_mode = 0;
     int op_sub_previous = 0;
+    LangMode movieLanguage() const {
+        int mode = op_sub_mode == 4 ? op_sub_previous : op_sub_mode;
+        return mode ? static_cast<LangMode>(mode-1) : lang_mode;
+    }
+    void changeMovieLanguage(bool toggle) {
+        if (toggle) {
+            if (op_sub_mode == 4) op_sub_mode = op_sub_previous;
+            else { op_sub_previous = op_sub_mode; op_sub_mode = 4; }
+        } else {
+            int next = (int(movieLanguage())+1)%3;
+            // Only the initial preference follows the story. L never unmutes.
+            if (op_sub_mode == 4) op_sub_previous = next + 1;
+            else op_sub_mode = next + 1;
+        }
+    }
+    unsigned moviePreference() const {
+        return op_sub_mode == 4 ? 4+op_sub_previous : op_sub_mode;
+    }
+    void restoreMoviePreference(unsigned bits) {
+        op_sub_previous = bits & 3;
+        op_sub_mode = bits & 4 ? 4 : op_sub_previous;
+    }
+    static int panelTap(unsigned x) {
+        if (x>=134 && x<170) return -1;
+        if (x>=274) return 1;
+        return 0; // name and label open preview
+    }
+    void selectPanel(int dir) {
+        if (!dir) preview_style = bottom_style;
+        else bottom_style = uint8_t((bottom_style + 3 + dir) % 3);
+    }
     size_t page = 0;
     mutable size_t pages = 1; // measured by the active screen layout
     uint32_t    say_seq = 0;
@@ -214,7 +245,7 @@ struct RenderState {
     float sound_vol = 1.00f;
     float auto_delay = 2.2f;
 
-    // 0 = Auto (3D slider -> stereoscopic 3D / Wide 2D), 1 = Lock Wide 2D, 2 = 400x240 mono.
+    // 0 = Auto (3D slider -> stereoscopic 3D / mono 2D), 1 = Lock Wide 2D, 2 = 400x240 mono.
     uint8_t screen_mode = 2;
     // Parallax multiplier applied to the physical 3D slider (default 1.0).
     float   stereo_depth = 1.0f;

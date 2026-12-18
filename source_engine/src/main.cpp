@@ -122,8 +122,9 @@ void applySettingsCursor(zato::RenderState& st, zato::AudioEngine& audio,
                                ? zato::SubtitleDock::BOTTOM_SCREEN
                                : zato::SubtitleDock::TOP_SCREEN;
     } else if (st.menu_cursor == 2) {
-        st.preview_style = st.bottom_style;
-        return;
+        st.selectPanel(dir);
+        if (!dir) return;
+        st.immersive = false;
     } else if (st.menu_cursor == 3) {
         st.font_size = (st.font_size == 0) ? 1 : 0;
     } else if (st.menu_cursor == 4) {
@@ -484,6 +485,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
             if ((kDown & KEY_B) || touch_act == TA_MENU_BACK) st.preview_style = -1;
             else if ((kDown & KEY_A) || touch_act == TA_MENU_OK) {
                 st.bottom_style = uint8_t(st.preview_style);
+                st.immersive = false;
                 st.preview_style = -1;
                 vm.saveSettings();
             } else if ((kDown & KEY_DLEFT) || touch_act == TA_PREV_PAGE)
@@ -568,7 +570,8 @@ int main(int /*argc*/, char* /*argv*/[]) {
                             ui.title_overlay = zato::TitleOverlay::None;
                             startIntroOrTitle(zato::AppMode::Title);
                         } else {
-                            int dir = (touch_x < 148.0f) ? -1 : 1;
+                            int dir = srow == 2 ? RenderState::panelTap(touch_x)
+                                                : (touch_x < 148 ? -1 : 1);
                             applySettingsCursor(st, audio, renderer, vm, dir);
                         }
                     }
@@ -582,7 +585,8 @@ int main(int /*argc*/, char* /*argv*/[]) {
                     } else {
                         int dir = ((kDown & KEY_DRIGHT) || (kDown & KEY_A)) ? 1
                                   : ((kDown & KEY_DLEFT) ? -1 : 0);
-                        if (dir != 0 && (st.menu_cursor != 2 || (kDown & KEY_A))) applySettingsCursor(st, audio, renderer, vm, dir);
+                        if (dir) applySettingsCursor(st, audio, renderer, vm,
+                            st.menu_cursor == 2 && (kDown & KEY_A) ? 0 : dir);
                     }
                 }
                 break;
@@ -777,16 +781,10 @@ int main(int /*argc*/, char* /*argv*/[]) {
 
         case zato::AppMode::Movie: {
             if (video_player.isPlaying()) {
-                // T05: original intro OP video.
-                if (kDown & KEY_X) {
-                    if (st.op_sub_mode == 4) st.op_sub_mode = st.op_sub_previous;
-                    else {
-                        st.op_sub_previous = st.op_sub_mode;
-                        st.op_sub_mode = 4;
-                    }
-                } else if ((kDown & KEY_L) || touch_act == zato::TA_MOVIE_SUB) {
-                    if (st.op_sub_mode == 3) st.op_sub_previous = 3;
-                    st.op_sub_mode = (st.op_sub_mode + 1) % 5;
+                const bool toggle = (kDown & KEY_X) || touch_act == TA_MOVIE_TOGGLE;
+                if (toggle || (kDown & KEY_L) || touch_act == TA_MOVIE_SUB) {
+                    st.changeMovieLanguage(toggle);
+                    if (!vm.saveSettings()) logBootStep("opening preference write failed");
                 }
                 video_player.update();
                 bool skip = (kDown & (KEY_A | KEY_B | KEY_START | KEY_SELECT)) ||
@@ -977,7 +975,8 @@ int main(int /*argc*/, char* /*argv*/[]) {
                                     st.show_menu = false;
                                     startIntroOrTitle(zato::AppMode::Game);
                                 } else {
-                                    int dir = (touch_x < 148.0f) ? -1 : 1;
+                                    int dir = srow == 2 ? RenderState::panelTap(touch_x)
+                                                : (touch_x < 148 ? -1 : 1);
                                     applySettingsCursor(st, audio, renderer, vm, dir);
                                 }
                             }
@@ -991,13 +990,19 @@ int main(int /*argc*/, char* /*argv*/[]) {
                             } else {
                                 int dir = ((kDown & KEY_DRIGHT) || (kDown & KEY_A)) ? 1
                                           : ((kDown & KEY_DLEFT) ? -1 : 0);
-                                if (dir != 0 && (st.menu_cursor != 2 || (kDown & KEY_A))) applySettingsCursor(st, audio, renderer, vm, dir);
+                                if (dir) applySettingsCursor(st, audio, renderer, vm,
+                                    st.menu_cursor == 2 && (kDown & KEY_A) ? 0 : dir);
                             }
                         }
                     }
                 }
             } else {
                 // ---- Story gameplay ----
+                if (touch_act == TA_STYLE && !(kDown & KEY_ZR)) {
+                    st.selectPanel(1);
+                    if (!vm.saveSettings()) logBootStep("panel preference write failed");
+                    break;
+                }
                 // Loading owns the frame, even with A, START or touch held.
                 if ((kDown & KEY_ZR) || touch_act == TA_QLOAD) {
                     writeAuditLog(st, ui, audio, renderer);

@@ -12,7 +12,7 @@
   <img alt="Platform: All 6 3DS/2DS Models" src="https://img.shields.io/badge/Platform-All%206%203DS%2F2DS%20Models-A33A3A?style=flat-square">
   <img alt="Engine: Custom C++17 & libctru" src="https://img.shields.io/badge/Engine-Custom%20C%2B%2B17%20%26%20libctru-335C81?style=flat-square">
   <img alt="Languages: EN / ZH / Bilingual" src="https://img.shields.io/badge/Text-EN%20%2F%20ZH%20%2F%20Bilingual%20100%25-8C5A2B?style=flat-square">
-  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v4.0"><img alt="Release: v4.0" src="https://img.shields.io/badge/Release-v4.0-E8D47A?style=flat-square"></a>
+  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v4.1.0"><img alt="Release: v4.1.0" src="https://img.shields.io/badge/Release-v4.1.0-E8D47A?style=flat-square"></a>
   <a href="LICENSE"><img alt="License: MIT (Code Only)" src="https://img.shields.io/badge/License-MIT%20%28Code%20Only%29-2F6B4F?style=flat-square"></a>
 </p>
 
@@ -21,8 +21,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v4.0">Download v4.0</a> ·
-  <a href="docs/RELEASE_v4.0.md">v4.0 Notes</a> ·
+  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v4.1.0">Download v4.1.0</a> ·
+  <a href="docs/RELEASE_v4.1.0.md">v4.1.0 Notes</a> ·
   <a href="docs/ENGINE_V3.md">Engine Notes</a> ·
   <a href="https://store.steampowered.com/app/4122860/">Original Game on Steam</a>
 </p>
@@ -33,7 +33,13 @@ An unofficial native Nintendo 3DS and 2DS port of FERRY’s Soviet closed-city m
 
 Instead of wrapping Ren'Py, this project compiles the entire 10-chapter game into a custom bytecode VM and renders it through a from-scratch **C++17 + `libctru` / `Citro2D`** engine tuned for dual-screen handheld reading. The upper screen frames winter 1986 in optional stereoscopic 3D or crisp 800 × 240 wide mode; the touch screen becomes a live **Soviet shortwave radio & archive console** tracking the current broadcast, story date, and chapter progress.
 
-## New in v4.0
+## New in v4.1.0
+
+**Switch panels directly.** Tap the panel name at the top of the lower screen during dialogue. In Settings → Bottom Panel, Left/Right changes the panel immediately. Press A for a preview, then A to apply or B to cancel. Move dialogue to the top with SELECT if the lower screen is occupied by text.
+
+**Opening controls follow the subtitles.** Press L or tap Language to cycle languages. English uses English controls, while bilingual and Chinese use Chinese controls. X toggles subtitles. Changing language while subtitles are off keeps them off. The opening remembers your selection without changing story text.
+
+## Reading features
 
 The default shortwave radio now follows the music with a five-segment level meter. Preview the quick grid or Soviet archive in Settings, then press **A** to apply or **B** to cancel.
 
@@ -44,7 +50,7 @@ The default shortwave radio now follows the music with a five-segment level mete
 | Music room | After completing the story, press **Y** at the title. Browse 38 tracks with Left/Right, press **A** to pause, **Y** to toggle repeat and **B** to return. |
 | Cropped top screen | Hold **SELECT** alone at the title menu to restore 400 × 240 2D. This is the default for new profiles. |
 
-Existing saves carry over. The separate reading journal at `/3ds/zato-3ds/reading.bin` starts counting when you first use v4.0.
+Existing saves carry over. The separate reading journal at `/3ds/zato-3ds/reading.bin` keeps your progress from v4.0.
 
 ## Highlights
 
@@ -57,19 +63,19 @@ Existing saves carry over. The separate reading journal at `/3ds/zato-3ds/readin
 
 ## By the Numbers
 
-| Area | Verified Scope (`v4.0` Build) |
+| Area | Verified Scope (`v4.1.0` Build) |
 | --- | --- |
-| **Custom Codebase** | **16,622 lines** — 22 C++17 engine files (9,717 LOC) + 24 Python compiler/baker/gate tools (6,905 LOC) |
+| **Custom Codebase** | **16,682 lines** — 22 C++17 engine files (9,777 LOC) + 24 Python compiler/baker/gate tools (6,905 LOC) |
 | **Compiled Script VM** | **17,514 bytecode ops** (`.zbin v2`, 214 KB) · 10 chapters · 13 animations · 46 gallery entries · 0 missing assets |
 | **Localization & Typography** | **11,951 dialogue / 11,975 total strings** (100% ZH) · **11,004 glyphs** (CJK/Latin/Cyrillic) in **3 × A8 atlases (3.0 MiB RAM)** |
 | **Baked Media** | **528** ETC1 `.t3x` textures (**209** native `800 × 240` wide) · **260** save/gallery thumbnails · **82** WAVs (**38** gapless BGM loops) · 3D HOME banner (`141,280 B`) |
 | **Hardware Benchmark** | **59.8 FPS median** (59.5–59.9 FPS across 10 prologue/Ch.1 samples on New 3DS XL, `v3.0.0`); opening played **1,741 frames** with 0 late frames logged |
 
-## Controls (`v4.0`)
+## Controls (`v4.1.0`)
 
 | Screen | Controls |
 | --- | --- |
-| **Opening** | **X** toggles subtitles (remembers last mode) · **L** cycles subtitle language / off · **A** / **B** or touch **Skip** skips opening |
+| **Opening** | **X** toggles subtitles (remembers last mode) · **L** cycles English, bilingual and Chinese · **A** / **B** or touch **Skip** skips opening |
 | **Dialogue** | **A** reveals line or advances · **Left** / **B** turns back to previous page & pauses auto play · **B** on page 1 hides UI · **Y** auto play · **X** backlog |
 | **Navigation** | Hold **Right** to fast-forward · Hold **Left** to rewind · **L** switches language · Hold **R** to peek other language · **SELECT** docks text top/bottom |
 | **System Menu** | **START** opens menu · **L** / **R** switches tabs · Tap arrows or press **SELECT** to flip pages in Save, Load, Chapters, and Settings |
@@ -122,12 +128,12 @@ Gate 2 runs compiled VM, text, audio-decoder, and layout code on the host with d
 
 ## Release file
 
-[Download v4.0 CIA](https://github.com/starrimly/zato-3ds/releases/download/v4.0/zato-3ds.cia) · [SHA256SUMS.txt](https://github.com/starrimly/zato-3ds/releases/download/v4.0/SHA256SUMS.txt)
+[Download v4.1.0 CIA](https://github.com/starrimly/zato-3ds/releases/download/v4.1.0/zato-3ds.cia) · [SHA256SUMS.txt](https://github.com/starrimly/zato-3ds/releases/download/v4.1.0/SHA256SUMS.txt)
 
 <!-- metrics -->
 11,951 dialogue entries · 11,975 total strings · 528 textures · 3 A8 pages · 141,280 B banner
 
-zato-3ds.cia · 162,599,872 B · SHA256 `d9665f7551e8687eb5ba4af30ec7ce1310ffdbe9803dea03dc918552918c2728`
+zato-3ds.cia · 162,599,872 B · SHA256 `e036ce11b3b2488d7259e73d6e36469eee293e9ecba4342b4f827082e2c303ed`
 <!-- /metrics -->
 
 Verify with `Get-FileHash .\zato-3ds.cia -Algorithm SHA256` against `SHA256SUMS.txt` before installing. See [build_metrics.json](docs/build_metrics.json) for the full machine-generated breakdown. For hardware frame profiling, copy `/3ds/zato-3ds/audit_log.txt` from your SD card and run `python tools/frame_stats.py dist/audit_log.txt`.

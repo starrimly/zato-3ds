@@ -9,7 +9,7 @@ import requests
 ROOT = Path(__file__).resolve().parent.parent
 OWNER = "starrimly"
 REPO = "zato-3ds"
-TAG = "v4.0"
+TAG = "v4.1.0"
 
 
 def get_github_token() -> str:
@@ -46,7 +46,7 @@ def main() -> None:
     sha = hashlib.sha256(assets[0].read_bytes()).hexdigest()
     if sha != metrics["artifacts"]["sha256"] or sha != assets[1].read_text().split()[0]:
         raise RuntimeError("CIA checksum mismatch")
-    body = (ROOT / "docs/RELEASE_v4.0.md").read_text(encoding="utf-8") + f"\n\nSHA256 `{sha}`"
+    body = (ROOT / "docs/RELEASE_v4.1.0.md").read_text(encoding="utf-8") + f"\n\nSHA256 `{sha}`"
     api = f"https://api.github.com/repos/{OWNER}/{REPO}/releases"
     with requests.Session() as session:
         session.headers.update(headers)

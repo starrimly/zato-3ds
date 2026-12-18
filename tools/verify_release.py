@@ -17,7 +17,7 @@ def main():
     report = (DIST / "build_metrics.json").read_bytes()
     check(report == (ROOT / "docs/build_metrics.json").read_bytes(), "different build reports")
     data = json.loads(report)
-    check(data["version"] == "4.0", "release version")
+    check(data["version"] == "4.1.0", "release version")
     probe = (DIST / "azahar-v3-audio-probe.log").read_text("utf8").splitlines()
     tracks = (ROOT / "tools/vm_headless_test/bgm_tracks.txt").read_text("utf8").splitlines()
     engine = hashlib.sha256((ROOT / "source_engine/src/audio_engine.cpp").read_bytes()).hexdigest()
@@ -55,8 +55,8 @@ def main():
     check(data["gates"]["gate1_binary_verified"] and data["gates"]["gate2_headless_vm_passed"], "gates")
     for gate, proof in [(1, ["[CIA-WIN GATE1 OK]", "prio=48", "sha256=" + digest]),
                         (2, [probe[-1], "previous page, settings and modal isolation OK", "menu touch zones and thumbnails OK", "[GATE2] rich word wrap OK", "[GATE2] nw 3 pages OK",
-                             "mono recovery and slider isolation OK", "400px default and all screen modes OK",
-                             "library=38 stamps=3ff", "20 quick loads OK", "[GATE2 PASS] cold process", "manual + auto + completion flag OK",
+                             "independent opening preferences OK", "mono recovery and slider isolation OK", "400px default and all screen modes OK",
+                             "panel cycle, radio buttons and movie language OK", "library=38 stamps=3ff", "20 quick loads OK", "[GATE2 PASS] cold process", "manual + auto + completion flag OK",
                              "school=1 cafe=1", "poetry cards 2 + 2", "ended=1"])]:
         log = (DIST / f"gate{gate}.log").read_text("utf8")
         check(log.strip().endswith("exit_code=0") and "FAIL" not in log and

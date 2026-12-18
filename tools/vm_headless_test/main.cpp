@@ -1,5 +1,6 @@
 #include "audio_engine.h"
 #include "renderer.h"
+#include "ui_strings.h"
 #include <fstream>
 #include "video_player.h"
 #include "script_vm.h"
@@ -135,7 +136,10 @@ int main(int argc, char** argv) {
               && renderer.is3D() == (expected == TestDisplay::Stereo), "display after debounce");
     };
     display(0, 1, TestDisplay::Stereo);
-    display(0, 0, TestDisplay::Wide);
+    testSlider=0;
+    for (int frame=0;frame<9;++frame) render();
+    check(testDisplay==TestDisplay::Mono,"slider down avoids wide crop");
+    display(0, 0, TestDisplay::Mono);
     display(2, 0, TestDisplay::Mono);
     display(1, 1, TestDisplay::Wide);
     display(2, 1, TestDisplay::Mono);
@@ -152,9 +156,42 @@ int main(int argc, char** argv) {
 
     screen.mode = zato::AppMode::Movie;
     render();
-    check(renderer.hitTest(160,110) == zato::TA_NONE &&
+    check(renderer.hitTest(160,96) == zato::TA_NONE &&
+          renderer.hitTest(160,124) == zato::TA_MOVIE_TOGGLE &&
           renderer.hitTest(60,190) == zato::TA_MOVIE_SUB &&
           renderer.hitTest(240,190) == zato::TA_MOVIE_SKIP, "opening touch isolation");
+    auto& op=vm.state();
+    for (int base=0;base<3;++base) {
+        op.lang_mode=static_cast<zato::LangMode>(base);
+        op.restoreMoviePreference(0);
+        for (int step=1;step<=3;++step) {
+            op.changeMovieLanguage(false);
+            auto lang=op.movieLanguage();
+            check(int(lang)==(base+step)%3 && int(op.lang_mode)==base,"opening follows L without changing story");
+            check(ui.get(zato::UI_MOVIE_SKIP,lang)==(int(lang)?"跳过片头":"Skip opening"),"localized movie controls");
+            op.changeMovieLanguage(true);
+            check(op.op_sub_mode==4 && op.movieLanguage()==lang,"mute retains language");
+            check(vm.saveSettings(),"write movie language");
+            op.restoreMoviePreference(0);
+            check(vm.loadSettings() && op.op_sub_mode==4 && op.movieLanguage()==lang,"movie settings reload");
+            op.changeMovieLanguage(true);
+            check(op.movieLanguage()==lang && op.op_sub_mode!=4,"unmute restores language");
+        }
+        op.changeMovieLanguage(true);
+        op.changeMovieLanguage(false);
+        check(op.op_sub_mode==4 && int(op.movieLanguage())==(base+1)%3,"L keeps subtitles off");
+        op.lang_mode=static_cast<zato::LangMode>((base+1)%3);
+        check(vm.saveSettings(),"save explicit matching language");
+        op.restoreMoviePreference(0);
+        check(vm.loadSettings() && op.op_sub_mode==4,"restore off after L");
+        op.lang_mode=static_cast<zato::LangMode>(base);
+        op.changeMovieLanguage(true);
+        check(int(op.movieLanguage())==(base+1)%3,"explicit language survives story change");
+    }
+    puts("[GATE2] independent opening preferences OK");
+    op.lang_mode=zato::LangMode::BILINGUAL;
+    op.restoreMoviePreference(0);
+    check(vm.saveSettings(),"restore movie settings");
     screen.mode = zato::AppMode::Title;
     screen.has_save = false;
     render();
@@ -168,6 +205,16 @@ int main(int argc, char** argv) {
               renderer.hitTest(290,196) == zato::TA_NEXT_PAGE, "menu paging zones");
     }
     vm.state().menu_tab = zato::MenuTab::SETTINGS;
+    vm.state().menu_cursor = 2;
+    render();
+    check(renderer.hitTest(151,89)==zato::TA_ROW0+2 && renderer.hitTest(293,89)==zato::TA_ROW0+2,"style row");
+    op.selectPanel(op.panelTap(151));
+    check(op.bottom_style==2,"left wraps to archive");
+    op.selectPanel(op.panelTap(293));
+    check(op.bottom_style==0,"right wraps to radio");
+    op.selectPanel(op.panelTap(222));
+    check(op.preview_style==0,"touch name previews");
+    op.preview_style=-1;
     vm.state().menu_cursor = 8;
     vm.state().cinema = false;
     render();
@@ -201,7 +248,15 @@ int main(int argc, char** argv) {
     check(renderer.hitTest(150,110)==zato::TA_NEXT, "archive continue");
     state.bottom_style = 0;
     render();
-    check(renderer.hitTest(150,110)==zato::TA_NONE && renderer.hitTest(170,54)==zato::TA_MENU, "radio zones");
+    check(renderer.hitTest(150,110)==zato::TA_NONE && renderer.hitTest(270,190)==zato::TA_MENU &&
+          renderer.hitTest(62,190)==zato::TA_LANG && renderer.hitTest(155,190)==zato::TA_LOG, "radio zones");
+    for (unsigned next=1;next<=3;++next) {
+        render();
+        check(renderer.hitTest(160,12)==zato::TA_STYLE,"panel shortcut");
+        state.selectPanel(1);
+        check(vm.saveSettings() && vm.loadSettings() && state.bottom_style==next%3,"panel saved");
+    }
+    puts("[GATE2] panel cycle, radio buttons and movie language OK");
     check(vm.musicLibrary().empty(),"locked library");
     screen.mode=zato::AppMode::Title;
     render();
@@ -209,7 +264,7 @@ int main(int argc, char** argv) {
     screen.mode=zato::AppMode::Game;
     state.immersive=true;
     render();
-    check(renderer.hitTest(170,54)==zato::TA_NONE,"focus hides radio controls");
+    check(renderer.hitTest(270,190)==zato::TA_NONE,"focus hides radio controls");
     state.immersive=false;
     for (const auto& item : gallery.entries)
         check(item.thumb == item.tex && item.thumb < gallery.thumb_paths.size() &&

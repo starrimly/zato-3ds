@@ -12,7 +12,7 @@
   <img alt="平台：全系 6 机种 3DS/2DS" src="https://img.shields.io/badge/Platform-全系%206%20机种%203DS%2F2DS-A33A3A?style=flat-square">
   <img alt="引擎：自研 C++17 与 libctru" src="https://img.shields.io/badge/Engine-自研%20C%2B%2B17%20%26%20libctru-335C81?style=flat-square">
   <img alt="文本：英/中/双语 100%" src="https://img.shields.io/badge/Text-英%2F简中%2F双语%20100%25-8C5A2B?style=flat-square">
-  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v4.0"><img alt="版本：v4.0" src="https://img.shields.io/badge/Release-v4.0-E8D47A?style=flat-square"></a>
+  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v4.1.0"><img alt="版本：v4.1.0" src="https://img.shields.io/badge/Release-v4.1.0-E8D47A?style=flat-square"></a>
   <a href="LICENSE"><img alt="许可证：MIT，仅限代码" src="https://img.shields.io/badge/License-MIT%20%28仅限代码%29-2F6B4F?style=flat-square"></a>
 </p>
 
@@ -21,8 +21,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v4.0">下载 v4.0</a> ·
-  <a href="docs/RELEASE_v4.0.md">v4.0 更新说明</a> ·
+  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v4.1.0">下载 v4.1.0</a> ·
+  <a href="docs/RELEASE_v4.1.0.md">v4.1.0 更新说明</a> ·
   <a href="docs/ENGINE_V3.md">引擎技术记录</a> ·
   <a href="https://store.steampowered.com/app/4122860/">Steam 原作页面</a>
 </p>
@@ -33,11 +33,15 @@
 
 本项目并非套壳运行 Ren'Py，而是将全十章原作脚本编译为自定义字节码，由从零编写的 **C++17 + `libctru` / `Citro2D` 原生引擎** 驱动。上屏以可选裸眼 3D 或 800 × 240 宽屏呈现 1986 年冬夜的雪景与立绘，下屏化身一台实时运转的**苏联短波收音机与档案台**，同步显示当前播送曲目、故事日期与阅读进度。
 
-## v4.0 · 从电台到阅读档案
+## v4.1.0 · 下屏切换、片头语言与短波电台
 
-[下载 CIA](https://github.com/starrimly/zato-3ds/releases/download/v4.0/zato-3ds.cia) · [校验文件](https://github.com/starrimly/zato-3ds/releases/download/v4.0/SHA256SUMS.txt) · [更新说明](docs/RELEASE_v4.0.md)
+[下载 CIA](https://github.com/starrimly/zato-3ds/releases/download/v4.1.0/zato-3ds.cia) · [校验文件](https://github.com/starrimly/zato-3ds/releases/download/v4.1.0/SHA256SUMS.txt) · [更新说明](docs/RELEASE_v4.1.0.md)
 
-下屏默认是一台短波电台。五格电平随正在播放的音乐起落。想把常用操作放在指尖，可以在设置里预览九宫格或苏联档案，按 **A** 应用、**B** 撤销。
+**下屏切换**　正文时点下屏顶部的风格名，在电台、九宫格和苏联档案间循环。也可以在「设置 → 下屏风格」按左右键或点两侧箭头直接切换并保存。按 **A** 或点名称预览，再按 **A** 应用、**B** 撤销。下屏正在显示正文时，按 **SELECT** 把正文移回上屏。译诗结束后会自动恢复面板。
+
+**片头语言**　按 **L** 或点「语言」切换英语、双语、中文。双语和中文使用中文控件。**X** 单独开关字幕。关闭字幕后切换语言，字幕仍保持关闭。手选的片头语言会跨重启保存，之后更改剧情语言也不会覆盖它。
+
+**短波电台**　默认电台新增 4600–4650 kHz 刻度盘、调谐指针和五段电平。下方三个按钮分别切换语言、打开回顾和进入菜单。
 
 | 想做什么 | 在哪里操作 |
 | --- | --- |
@@ -46,7 +50,7 @@
 | 重听配乐 | 通关后在标题按 **Y** 打开 38 首曲目的音乐鉴赏。左右选曲，**A** 暂停，**Y** 切换循环，**B** 返回 |
 | 恢复完整上屏 | 如果画面只显示左半边，在标题主菜单单独按住 **SELECT**。新配置默认使用 400 × 240 2D |
 
-升级沿用旧存档。新增阅读记录保存在 `/3ds/zato-3ds/reading.bin`，从首次使用 v4.0 开始统计。
+升级沿用旧存档。新增阅读记录保存在 `/3ds/zato-3ds/reading.bin`，沿用 v4.0 的记录。
 
 ## 核心亮点
 
@@ -59,19 +63,19 @@
 
 ## 工程规模与实测数据
 
-| 维度 | 当前验证基线（`v4.0` 正式版） |
+| 维度 | 当前验证基线（`v4.1.0` 正式版） |
 | --- | --- |
-| **自研代码量** | **16,622 行** — 22 个 C++17 引擎源文件（9,717 行）+ 24 个 Python 编译/烘焙/门禁脚本（6,905 行） |
+| **自研代码量** | **16,682 行** — 22 个 C++17 引擎源文件（9,777 行）+ 24 个 Python 编译/烘焙/门禁脚本（6,905 行） |
 | **剧本虚拟机** | **17,514 条字节码指令**（`.zbin v2`，214 KB）· 10 章节 · 13 组动画 · 46 项画廊 · 0 缺失资源 |
 | **本地化与字库** | **11,951 条对白 / 11,975 条总文本**（100% 汉化）· **11,004 个字形**（中/英/俄）压入 **3 张 A8 图集（仅占 3.0 MiB 内存）** |
 | **烘焙资源** | **528** 张 ETC1 纹理（含 **209** 张原生 `800 × 240` 宽屏）· **260** 张缩略图 · **82** 个 WAV（**38** 首无缝循环 BGM）· 3D HOME 横幅（`141,280 B`） |
 | **实机表现** | `v3.0.0` 于 New 3DS XL 序章至第一章 10 次采样中位帧率 **59.8 FPS**（59.5–59.9 FPS），片头播放 **1,741 帧**无迟到帧记录 |
 
-## 按键速查（`v4.0`）
+## 按键速查（`v4.1.0`）
 
 | 场景 | 操作说明 |
 | --- | --- |
-| **片头动画** | **X** 开关字幕（记住上次选择）· **L** 循环切换字幕语言/关闭 · **A / B** 或点击下屏右侧「跳过片头」跳过 |
+| **片头动画** | **X** 开关字幕（记住上次选择）· **L** 循环切换英语、双语和中文 · **A / B** 或点击下屏右侧「跳过片头」跳过 |
 | **阅读对话** | **A** 显示整句或翻页 · **左键 / B** 回翻上一页并暂停自动阅读 · 第一页按 **B** 隐藏对话框 · **Y** 自动阅读 · **X** 历史记录 |
 | **快进与语言** | 长按 **右键** 快进 · 长按 **左键** 回退 · **L** 切换英/双语/简中 · 按住 **R** 临时对照 · **SELECT** 切换上下屏阅读 |
 | **系统菜单** | **START** 打开菜单 · **L / R** 切换顶栏标签 · 点击翻页箭头或按 **SELECT** 在存档、读档、章节、设置中换页 |

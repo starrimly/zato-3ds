@@ -52,7 +52,7 @@ bool UiText::load(const char* romfs_prefix) {
 
 const std::string& UiText::get(int idx, LangMode mode) const {
     if (idx < 0) return kEmpty;
-    const StringTable& t = (mode == LangMode::ZH_ONLY) ? zh : en;
+    const StringTable& t = (mode == LangMode::EN_ONLY) ? en : zh;
     return t.get(static_cast<uint32_t>(idx));
 }
 
