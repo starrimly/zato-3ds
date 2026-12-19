@@ -41,7 +41,7 @@ enum TouchAction : uint32_t {
     TA_LANG = 1, TA_DOCK = 2, TA_PEEK = 3, TA_QSAVE = 4, TA_QLOAD = 5,
     TA_AUTO = 6, TA_LOG = 7, TA_HIDE = 8, TA_MENU = 9,
     TA_NEXT = 10,
-    TA_STYLE = 11, TA_FONT = 12, TA_DEPTH = 13, TA_DIAG = 14,
+    TA_FONT = 12, TA_DEPTH = 13, TA_DIAG = 14,
     TA_TAB0 = 20, TA_TAB1 = 21, TA_TAB2 = 22, TA_TAB3 = 23, TA_TAB4 = 24,
     TA_MENU_UP = 30, TA_MENU_DOWN = 31, TA_MENU_OK = 32, TA_MENU_BACK = 33,
     TA_MENU_RESUME = 34, TA_MENU_TITLE = 35, TA_MENU_EXIT = 36,
@@ -53,6 +53,7 @@ enum TouchAction : uint32_t {
     TA_MOVIE_SKIP = 80, TA_LOAD_AUTO = 81, TA_MOVIE_SUB = 82, TA_PREV_PAGE = 83, TA_NEXT_PAGE = 84,
     TA_FIRST_LANG0 = 85, TA_FIRST_LANG1 = 86, TA_FIRST_LANG2 = 87,
     TA_JOURNAL = 88, TA_MUSIC, TA_REPEAT, TA_MOVIE_TOGGLE,
+    TA_PANEL_PREV, TA_PANEL_NEXT, TA_PANEL_PREVIEW,
     TA_ROW0 = 100, // menu rows: TA_ROW0 + index
 };
 
@@ -188,14 +189,32 @@ struct RenderState {
         op_sub_previous = bits & 3;
         op_sub_mode = bits & 4 ? 4 : op_sub_previous;
     }
-    static int panelTap(unsigned x) {
-        if (x>=134 && x<170) return -1;
-        if (x>=274) return 1;
-        return 0; // name and label open preview
-    }
-    void selectPanel(int dir) {
-        if (!dir) preview_style = bottom_style;
-        else bottom_style = uint8_t((bottom_style + 3 + dir) % 3);
+    // Shared by title and in-game Settings. Only committed choices need saving.
+    bool handlePanelInput(uint32_t keys, uint32_t touch) {
+        if (preview_style >= 0) {
+            if ((keys & KEY_B) || touch == TA_MENU_BACK) {
+                preview_style = -1;
+                return false;
+            }
+            if (!(keys & KEY_A) && touch != TA_MENU_OK) {
+                if ((keys & KEY_DLEFT) || touch == TA_PREV_PAGE) preview_style = (preview_style + 2) % 3;
+                else if ((keys & KEY_DRIGHT) || touch == TA_NEXT_PAGE) preview_style = (preview_style + 1) % 3;
+                return false;
+            }
+            bottom_style = uint8_t(preview_style);
+            preview_style = -1;
+        } else {
+            if ((keys & KEY_X) || touch == TA_PANEL_PREVIEW) {
+                preview_style = bottom_style;
+                return false;
+            }
+            if ((keys & KEY_DLEFT) || touch == TA_PANEL_PREV) bottom_style = (bottom_style + 2) % 3;
+            else if ((keys & (KEY_DRIGHT | KEY_A)) || touch == TA_PANEL_NEXT) bottom_style = (bottom_style + 1) % 3;
+            else return false;
+        }
+        immersive = false;
+        subtitle_dock = SubtitleDock::TOP_SCREEN;
+        return true;
     }
     size_t page = 0;
     mutable size_t pages = 1; // measured by the active screen layout
@@ -330,8 +349,8 @@ struct SnowGroup {
 
 class Renderer {
 public:
-    // Settings list layout constants (bottom screen, 6 rows, clear of the
-    // 34..56 top bar; T05 fixed values).
+    // Settings list layout constants.
+    static constexpr int   kPanelRow = 2;
     static constexpr int   kTitleItemCount = 7; // 0 NEW,1 CONT,2 LOAD,3 GALLERY,4 SETTINGS,5 CREDITS,6 EXIT
     // Presentation switches precede the final replay and diagnostics actions.
     static bool settingEnabled(bool cinema, int row) {

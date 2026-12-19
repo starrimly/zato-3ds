@@ -35,13 +35,19 @@ Instead of wrapping Ren'Py, this project compiles the entire 10-chapter game int
 
 ## New in v4.1.0
 
-**Switch panels directly.** Tap the panel name at the top of the lower screen during dialogue. In Settings → Bottom Panel, Left/Right changes the panel immediately. Press A for a preview, then A to apply or B to cancel. Move dialogue to the top with SELECT if the lower screen is occupied by text.
+**Already on v4.1.0?** The December 19 revision keeps the same version number. Download the [CIA and checksum](#release-file) again and verify the package before installing. Your saves and reading journal carry over.
+
+**Switch panels.** Open **Settings → Bottom Panel** from the title or the in-game menu. Tap the current name or press **A** to cycle through Radio, Quick Grid and Soviet Archive. The arrows and D-pad also apply and save the change immediately. All three panels keep their bottom menu buttons. The panel name and its touch target have been removed from the top of the reading screen.
+
+**Preview a panel.** Press **X** or tap **X View**, then use Left/Right to browse. Press **A** to apply or **B** to cancel. Applying a panel exits Focus mode and moves dialogue to the top screen. Press **SELECT** to return to reading on the lower screen.
+
+**Return to the right line.** The backlog and rollback history now share the last 128 entries. Loading a save or jumping chapters clears the previous scene’s history and pauses auto play. Quick Load is disabled until a quick save exists.
 
 **Opening controls follow the subtitles.** Press L or tap Language to cycle languages. English uses English controls, while bilingual and Chinese use Chinese controls. X toggles subtitles. Changing language while subtitles are off keeps them off. The opening remembers your selection without changing story text.
 
 ## Reading features
 
-The default shortwave radio now follows the music with a five-segment level meter. Preview the quick grid or Soviet archive in Settings, then press **A** to apply or **B** to cancel.
+The default shortwave radio follows the music with a five-segment level meter. Its three buttons switch languages, open the backlog and bring up the menu.
 
 | Feature | How to use it |
 | --- | --- |
@@ -65,7 +71,7 @@ Existing saves carry over. The separate reading journal at `/3ds/zato-3ds/readin
 
 | Area | Verified Scope (`v4.1.0` Build) |
 | --- | --- |
-| **Custom Codebase** | **16,682 lines** — 22 C++17 engine files (9,777 LOC) + 24 Python compiler/baker/gate tools (6,905 LOC) |
+| **Custom Codebase** | **16,598 lines** — 22 C++17 engine files (9,688 LOC) + 24 Python compiler/baker/gate tools (6,910 LOC) |
 | **Compiled Script VM** | **17,514 bytecode ops** (`.zbin v2`, 214 KB) · 10 chapters · 13 animations · 46 gallery entries · 0 missing assets |
 | **Localization & Typography** | **11,951 dialogue / 11,975 total strings** (100% ZH) · **11,004 glyphs** (CJK/Latin/Cyrillic) in **3 × A8 atlases (3.0 MiB RAM)** |
 | **Baked Media** | **528** ETC1 `.t3x` textures (**209** native `800 × 240` wide) · **260** save/gallery thumbnails · **82** WAVs (**38** gapless BGM loops) · 3D HOME banner (`141,280 B`) |
@@ -133,7 +139,7 @@ Gate 2 runs compiled VM, text, audio-decoder, and layout code on the host with d
 <!-- metrics -->
 11,951 dialogue entries · 11,975 total strings · 528 textures · 3 A8 pages · 141,280 B banner
 
-zato-3ds.cia · 162,599,872 B · SHA256 `e036ce11b3b2488d7259e73d6e36469eee293e9ecba4342b4f827082e2c303ed`
+zato-3ds.cia · 162,599,872 B · SHA256 `3e339129021474043fe4d882892772e12c783e42e0e9dff30378652fc011771a`
 <!-- /metrics -->
 
 Verify with `Get-FileHash .\zato-3ds.cia -Algorithm SHA256` against `SHA256SUMS.txt` before installing. See [build_metrics.json](docs/build_metrics.json) for the full machine-generated breakdown. For hardware frame profiling, copy `/3ds/zato-3ds/audit_log.txt` from your SD card and run `python tools/frame_stats.py dist/audit_log.txt`.

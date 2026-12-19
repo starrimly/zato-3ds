@@ -624,7 +624,18 @@ void ScriptVM::shutdown() {
     state_.nvl_lines.clear();
 }
 
-void ScriptVM::restart() {
+// A new reading position keeps preferences and journal progress, but cannot
+// inherit dialogue, navigation or pending events from the previous scene.
+void ScriptVM::resetStoryPosition() {
+    state_.show_backlog = false;
+    state_.backlog_scroll = 0;
+    state_.auto_play = false;
+    state_.hide_ui = false;
+    state_.peek_zh_toggled = false;
+    state_.stamp_time = 0;
+    state_.side_tex = kNoTex;
+    idle_ms_ = last_read_pc_ = 0;
+    trans_blocking_ = false;
     if (state_.poem && audio_) audio_->stopSound(0);
     state_.poem = 0;
     state_.jammed = false;
@@ -672,6 +683,10 @@ void ScriptVM::restart() {
     say_base_pc_ = 0;
     pending_movie_id_ = kNoTex;
     say_no_wait_ = false;
+}
+
+void ScriptVM::restart() {
+    resetStoryPosition();
     pc_ = chapter_pcs_.empty() ? 0 : chapter_pcs_[0];
     executeUntilWait();
 }
@@ -816,17 +831,6 @@ void ScriptVM::updateAnimations(Scene& sc, float dt) {
     }
 }
 
-void ScriptVM::pushBacklog(uint32_t line_idx, uint32_t speaker_idx) {
-    if (backlog_.size() >= 120) backlog_.erase(backlog_.begin());
-    BilingualLine line;
-    line.id_hash = line_idx;
-    line.speaker_en = speakers_en_.get(speaker_idx);
-    line.speaker_zh = speakers_zh_.get(speaker_idx);
-    line.text_en = en_lines_.get(line_idx);
-    line.text_zh = zh_lines_.get(line_idx);
-    backlog_.push_back(std::move(line));
-}
-
 void ScriptVM::showToast(const std::string& msg, float sec) {
     state_.toast_msg = msg;
     state_.toast_timer = sec;
@@ -923,20 +927,6 @@ void ScriptVM::handleSay(const ScriptInstruction& ins, uint32_t pc_index, bool s
     }
 
     if (!silent) {
-        if (extend && !backlog_.empty()) {
-            // In-place merge: extend must never create a duplicate half-sentence.
-            backlog_.back().text_en = state_.text_en;
-            backlog_.back().text_zh = state_.text_zh;
-        } else {
-            if (backlog_.size() >= 120) backlog_.erase(backlog_.begin());
-            BilingualLine line;
-            line.id_hash = str;
-            line.speaker_en = state_.speaker_en;
-            line.speaker_zh = state_.speaker_zh;
-            line.text_en = state_.text_en;
-            line.text_zh = state_.text_zh;
-            backlog_.push_back(std::move(line));
-        }
         if (!extend) state_.page = 0;
         state_.pages = 1;
         state_.say_seq++;
@@ -976,7 +966,6 @@ void ScriptVM::rebuildExtendChain(uint32_t base_pc, uint32_t say_pc) {
     state_.speaker_en.clear();
     state_.speaker_zh.clear();
     state_.nvl_lines.clear();
-    backlog_.clear();
     resetRevealState();
     if (base_pc > say_pc || base_pc >= code_.size()) base_pc = say_pc;
     for (uint32_t i = base_pc; i <= say_pc && i < code_.size(); ++i) {
@@ -996,16 +985,44 @@ void ScriptVM::rebuildExtendChain(uint32_t base_pc, uint32_t say_pc) {
     ev_zh_idx_ = events_zh_.size();
     wait_en_ = 0.0f;
     wait_zh_ = 0.0f;
-    if (!state_.text_en.empty() || !state_.text_zh.empty()) {
-        BilingualLine line;
-        line.id_hash = (say_pc < code_.size() && code_[say_pc].op == OpCode::SAY)
-                           ? code_[say_pc].arg1 : 0;
-        line.speaker_en = state_.speaker_en;
-        line.speaker_zh = state_.speaker_zh;
-        line.text_en = state_.text_en;
-        line.text_zh = state_.text_zh;
-        backlog_.push_back(std::move(line));
+}
+
+// A visible history row and its rollback target always enter and leave together.
+// A continued sentence replaces the current row, including after loading a save.
+void ScriptVM::rememberDialogue(uint32_t say_pc) {
+    RollbackSnapshot snap;
+    snap.pc = say_pc;
+    snap.say_base_pc = say_base_pc_;
+    snap.cur = state_.cur;
+    snap.bgm_id = audio_ ? audio_->currentMusic() : kNoTex;
+    snap.current_bgm_name = state_.current_bgm_name;
+    snap.current_chapter = state_.current_chapter;
+    snap.side_tex = state_.side_tex;
+    snap.snow_mask = state_.snow_mask;
+    snap.nvl_visible = state_.nvl_visible;
+    snap.nvl_lines = state_.nvl_lines;
+    snap.window_visible = state_.window_visible;
+    snap.date_visible = state_.date_visible;
+    snap.date_str = state_.date_str;
+    snap.speaker_en = state_.speaker_en;
+    snap.speaker_zh = state_.speaker_zh;
+    snap.text_en = state_.text_en;
+    snap.text_zh = state_.text_zh;
+    snap.text_centered = state_.text_centered;
+
+    const auto& ins = code_[say_pc];
+    BilingualLine line{ins.arg1, snap.speaker_en, snap.speaker_zh, snap.text_en, snap.text_zh};
+    if ((ins.flags & kSayFlagExtend) && !rollback_stack_.empty()) {
+        rollback_stack_.back() = std::move(snap);
+        backlog_.back() = std::move(line);
+        return;
     }
+    if (rollback_stack_.size() >= kMaxRollback) {
+        rollback_stack_.pop_front();
+        backlog_.erase(backlog_.begin());
+    }
+    rollback_stack_.push_back(std::move(snap));
+    backlog_.push_back(std::move(line));
 }
 
 void ScriptVM::executeUntilWait() {
@@ -1031,33 +1048,7 @@ void ScriptVM::executeUntilWait() {
                 state_.waiting = true;
                 snapshot_taken_ = false;
 
-                RollbackSnapshot snap;
-                snap.pc = pc_ - 1;
-                snap.say_base_pc = say_base_pc_;
-                snap.cur = state_.cur;
-                snap.bgm_id = audio_ ? audio_->currentMusic() : kNoTex;
-                snap.current_bgm_name = state_.current_bgm_name;
-                snap.current_chapter = state_.current_chapter;
-                snap.side_tex = state_.side_tex;
-                snap.snow_mask = state_.snow_mask;
-                snap.nvl_visible = state_.nvl_visible;
-                snap.nvl_lines = state_.nvl_lines;
-                snap.window_visible = state_.window_visible;
-                snap.date_visible = state_.date_visible;
-                snap.date_str = state_.date_str;
-                snap.speaker_en = state_.speaker_en;
-                snap.speaker_zh = state_.speaker_zh;
-                snap.text_en = state_.text_en;
-                snap.text_zh = state_.text_zh;
-                snap.text_centered = state_.text_centered;
-                snap.backlog_count = backlog_.size();
-                if ((ins.flags & kSayFlagExtend) != 0 && !rollback_stack_.empty()) {
-                    rollback_stack_.back() = std::move(snap);
-                } else {
-                    if (rollback_stack_.size() >= kMaxRollback) rollback_stack_.pop_front();
-                    rollback_stack_.push_back(std::move(snap));
-                }
-
+                rememberDialogue(pc_ - 1);
                 scheduleLookahead();
                 return;
             }
@@ -1399,35 +1390,9 @@ void ScriptVM::update(float dt) {
 
 void ScriptVM::jumpToChapter(uint32_t chapter_idx) {
     if (chapter_idx >= chapter_pcs_.size()) return;
+    resetStoryPosition();
     pc_ = chapter_pcs_[chapter_idx];
     state_.current_chapter = chapter_names_[chapter_idx];
-    if (state_.poem && audio_) audio_->stopSound(0);
-    state_.poem = 0;
-    state_.jammed = false;
-    state_.date_str = kNoTex;
-    state_.page = 0;
-    state_.pages = 1;
-    chapter_save_pending_ = false;
-    state_.cur.clear();
-    state_.prev.clear();
-    state_.nvl_lines.clear();
-    rollback_stack_.clear();
-    state_.nvl_visible = false;
-    state_.nvl_alpha = 0.0f;
-    state_.window_visible = true;
-    state_.snow_mask = 0;
-    state_.date_visible = false;
-    state_.trans = TransType::None;
-    state_.side_tex = kNoTex;
-    trans_blocking_ = false;
-    waiting_for_input_ = false;
-    pause_timer_ = 0.0f;
-    pause_initial_dur_ = 0.0f;
-    pause_hard_ = false;
-    hard_pause_skip_armed_ = false;
-    state_.hard_pause_skip_hint = false;
-    snapshot_taken_ = false;
-    ended_ = false;
     executeUntilWait();
 }
 
@@ -1532,14 +1497,8 @@ bool ScriptVM::loadSlot(int slot) {
     if (validateSaveBuffer(buf, hdr, layer_count) != SaveValidation::Valid) return false;
 
     if (hdr.pc >= code_.size()) return false;
-    if (state_.poem && audio_) audio_->stopSound(0);
-    state_.poem = 0;
-    state_.jammed = false;
-    chapter_save_pending_ = false;
-
-    state_.current_bgm_name.clear();
-    // Validation (including the v3 CRC32) is complete: only now replace the scene.
-    state_.cur.clear();
+    // Leave the current session intact unless all validation has passed.
+    resetStoryPosition();
     size_t off = sizeof(hdr);
     for (size_t i = 0; i < layer_count; ++i) {
         uint32_t rec[4];
@@ -1559,7 +1518,7 @@ bool ScriptVM::loadSlot(int slot) {
         state_.cur.layers.push_back(l);
     }
 
-    pc_ = (hdr.pc < code_.size()) ? hdr.pc : 0;
+    pc_ = hdr.pc;
     for (size_t c = 0; c < chapter_pcs_.size(); ++c)
         if (pc_ >= chapter_pcs_[c]) state_.current_chapter = chapter_names_[c];
     state_.prev = state_.cur;
@@ -1575,19 +1534,6 @@ bool ScriptVM::loadSlot(int slot) {
     state_.reset_meter = true;
     state_.date_visible = hdr.date_visible && hdr.date_str < 7;
     state_.date_str = (hdr.date_str < 7) ? hdr.date_str : kNoTex;
-    state_.nvl_lines.clear();
-    rollback_stack_.clear();
-    state_.text_en.clear();
-    state_.text_zh.clear();
-    waiting_for_input_ = false;
-    pause_timer_ = 0.0f;
-    pause_initial_dur_ = 0.0f;
-    pause_hard_ = false;
-    hard_pause_skip_armed_ = false;
-    state_.hard_pause_skip_hint = false;
-    snapshot_taken_ = false;
-    say_no_wait_ = false;
-    ended_ = false;
     if (audio_ && hdr.bgm_id == kNoTex) {
         audio_->stopMusic(0);
         state_.current_bgm_name.clear();
@@ -1598,11 +1544,11 @@ bool ScriptVM::loadSlot(int slot) {
             state_.current_bgm_name.clear();
         }
     }
-    state_.page = 0;
-    state_.pages = 1;
-    if (pc_ < code_.size() && code_[pc_].op == OpCode::SAY && (code_[pc_].flags & kSayFlagExtend)) {
+    if (code_[pc_].op == OpCode::SAY && (code_[pc_].flags & kSayFlagExtend)) {
         say_base_pc_ = findSayBase(pc_);
         rebuildExtendChain(say_base_pc_, pc_);
+        rememberDialogue(pc_);
+        scheduleLookahead();
         ++pc_;
         waiting_for_input_ = state_.waiting = true;
     } else executeUntilWait();
@@ -1722,9 +1668,8 @@ void ScriptVM::applyRollbackSnapshot(const RollbackSnapshot& snap) {
         }
     }
 
-    if (snap.backlog_count > 0 && backlog_.size() > snap.backlog_count) {
-        backlog_.resize(snap.backlog_count);
-    }
+    state_.auto_play = false;
+    backlog_.resize(rollback_stack_.size());
     scheduleLookahead();
 }
 

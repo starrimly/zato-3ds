@@ -56,7 +56,10 @@ def main():
     for gate, proof in [(1, ["[CIA-WIN GATE1 OK]", "prio=48", "sha256=" + digest]),
                         (2, [probe[-1], "previous page, settings and modal isolation OK", "menu touch zones and thumbnails OK", "[GATE2] rich word wrap OK", "[GATE2] nw 3 pages OK",
                              "independent opening preferences OK", "mono recovery and slider isolation OK", "400px default and all screen modes OK",
-                             "panel cycle, radio buttons and movie language OK", "library=38 stamps=3ff", "20 quick loads OK", "[GATE2 PASS] cold process", "manual + auto + completion flag OK",
+                             "inactive panel headers, bottom menus and quick load zones OK",
+                             "title and in-game panel selection, preview and cancel OK",
+                             "full history rewind, continued saves and chapter reset OK",
+                             "library=38 stamps=3ff", "20 quick loads OK", "[GATE2 PASS] cold process", "manual + auto + completion flag OK",
                              "school=1 cafe=1", "poetry cards 2 + 2", "ended=1"])]:
         log = (DIST / f"gate{gate}.log").read_text("utf8")
         check(log.strip().endswith("exit_code=0") and "FAIL" not in log and

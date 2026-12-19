@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
   "version": "4.1.0",
-  "generated_at_utc": "2026-12-18T10:02:00Z",
+  "generated_at_utc": "2026-12-19T11:46:16Z",
   "codebase": {
     "cpp_files": 22,
-    "cpp_lines": 9777,
+    "cpp_lines": 9688,
     "python_files": 24,
-    "python_lines": 6905,
-    "total_lines": 16682
+    "python_lines": 6910,
+    "total_lines": 16598
   },
   "script": {
     "zh_source_sha256": "81cdda0e77b84f16043e1f2b072d29fb9bbb5220f2dc89c511a86a8b396f7569",
@@ -44,11 +44,11 @@
     "font_bin_bytes": 209112
   },
   "artifacts": {
-    "sha256": "e036ce11b3b2488d7259e73d6e36469eee293e9ecba4342b4f827082e2c303ed",
+    "sha256": "3e339129021474043fe4d882892772e12c783e42e0e9dff30378652fc011771a",
     "cia_bytes": 162599872,
     "cia_mib": 155.07,
-    "3dsx_bytes": 161418228,
-    "3dsx_sha256": "0d66d99a7d8f2a68aa472e3d396eebd50977152bb97b4006a52f20558194ce32",
+    "3dsx_bytes": 161420432,
+    "3dsx_sha256": "fdc5ad8070773f1bc86fd8dcc93849fb9d772615d546f98ab0b0f8ffc53f9d54",
     "3dsx_mib": 153.94,
     "elf_bytes": 787136,
     "banner_bytes": 141280,

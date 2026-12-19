@@ -11,6 +11,7 @@ typedef int32_t Result;
 #define R_SUCCEEDED(res) ((res) >= 0)
 #define R_FAILED(res) ((res) < 0)
 #define SYSCLOCK_ARM11 268111856.0
+enum { KEY_A=1, KEY_B=2, KEY_DRIGHT=1<<4, KEY_DLEFT=1<<5, KEY_X=1<<10 };
 
 enum {
     CFG_MODEL_3DS = 0,

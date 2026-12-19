@@ -55,7 +55,6 @@ struct RollbackSnapshot {
     uint32_t date_str = 0;
     std::string speaker_en, speaker_zh, text_en, text_zh;
     bool     text_centered = false;
-    size_t   backlog_count = 0;
 };
 
 class ScriptVM {
@@ -126,7 +125,8 @@ public:
 
 private:
     void executeUntilWait();
-    void pushBacklog(uint32_t line_idx, uint32_t speaker_idx);
+    void resetStoryPosition();
+    void rememberDialogue(uint32_t say_pc);
     void handleSay(const ScriptInstruction& ins, uint32_t pc_index, bool silent);
     uint32_t findSayBase(uint32_t say_pc) const;
     void rebuildExtendChain(uint32_t base_pc, uint32_t say_pc);

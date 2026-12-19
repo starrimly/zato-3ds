@@ -165,6 +165,8 @@ UI_STRINGS = [
     ("style_radio", "RADIO", "电台"),
     ("style_apply", "A APPLY", "A 应用"),
     ("style_hint", "When the lower screen is free", "下屏空闲时显示"),
+    ("style_preview", "X View", "X 预览"),
+    ("style_dock", "Apply to move dialogue to the top", "应用后正文移至上屏"),
 ]
 
 UI_INDEX = {k: i for i, (k, _en, _zh) in enumerate(UI_STRINGS)}

@@ -206,15 +206,28 @@ int main(int argc, char** argv) {
     }
     vm.state().menu_tab = zato::MenuTab::SETTINGS;
     vm.state().menu_cursor = 2;
-    render();
-    check(renderer.hitTest(151,89)==zato::TA_ROW0+2 && renderer.hitTest(293,89)==zato::TA_ROW0+2,"style row");
-    op.selectPanel(op.panelTap(151));
-    check(op.bottom_style==2,"left wraps to archive");
-    op.selectPanel(op.panelTap(293));
-    check(op.bottom_style==0,"right wraps to radio");
-    op.selectPanel(op.panelTap(222));
-    check(op.preview_style==0,"touch name previews");
-    op.preview_style=-1;
+    for (auto mode : {zato::AppMode::Title, zato::AppMode::Game}) {
+        screen.mode=mode;
+        screen.title_overlay = mode==zato::AppMode::Title ? zato::TitleOverlay::Settings : zato::TitleOverlay::None;
+        op.show_menu = mode==zato::AppMode::Game;
+        op.subtitle_dock=zato::SubtitleDock::BOTTOM_SCREEN;
+        op.immersive=true;
+        auto tap = [&](int x, int y) {
+            render();
+            return op.handlePanelInput(0,renderer.hitTest(x,y));
+        };
+        check(tap(233,89) && op.bottom_style==1 && op.preview_style<0 &&
+              op.subtitle_dock==zato::SubtitleDock::TOP_SCREEN && !op.immersive,"name selects visible grid");
+        check(tap(293,89) && op.bottom_style==2 && tap(32,89) && op.bottom_style==0,"arrow and label cycle");
+        check(tap(165,89) && op.bottom_style==2,"left wraps to archive");
+        check(!tap(124,89) && op.preview_style==2 && !tap(280,16) && op.preview_style==0 &&
+              !tap(120,16) && op.preview_style==-1 && op.bottom_style==2,"touch preview cancel");
+        check(!op.handlePanelInput(KEY_X,0) && !op.handlePanelInput(KEY_DLEFT,0) &&
+              op.preview_style==1 && tap(200,16) && op.bottom_style==1,"apply preview");
+        check(op.handlePanelInput(KEY_DRIGHT,0) && op.bottom_style==2 &&
+              op.handlePanelInput(KEY_A,0) && op.bottom_style==0,"D-pad and A cycle");
+    }
+    puts("[GATE2] title and in-game panel selection, preview and cancel OK");
     vm.state().menu_cursor = 8;
     vm.state().cinema = false;
     render();
@@ -240,23 +253,43 @@ int main(int argc, char** argv) {
               renderer.hitTest(120,16)==zato::TA_MENU_BACK, "preview isolation");
     }
     state.preview_style = -1;
-    state.bottom_style = 1;
-    render();
-    check(renderer.hitTest(150,110)==zato::TA_NONE, "empty quick load disabled");
-    state.bottom_style = 2;
-    render();
-    check(renderer.hitTest(150,110)==zato::TA_NEXT, "archive continue");
-    state.bottom_style = 0;
-    render();
-    check(renderer.hitTest(150,110)==zato::TA_NONE && renderer.hitTest(270,190)==zato::TA_MENU &&
-          renderer.hitTest(62,190)==zato::TA_LANG && renderer.hitTest(155,190)==zato::TA_LOG, "radio zones");
-    for (unsigned next=1;next<=3;++next) {
+    for (int style=0; style<3; ++style) {
+        check(state.bottom_style == style, "panel selection");
         render();
-        check(renderer.hitTest(160,12)==zato::TA_STYLE,"panel shortcut");
-        state.selectPanel(1);
-        check(vm.saveSettings() && vm.loadSettings() && state.bottom_style==next%3,"panel saved");
+        for (int y=0; y<=26; ++y) for (int x=0; x<320; ++x)
+            check(renderer.hitTest(x,y)==zato::TA_NONE,"inactive panel header");
+        if (style==0) {
+            check(renderer.hitTest(150,110)==zato::TA_NONE && renderer.hitTest(270,190)==zato::TA_MENU &&
+                  renderer.hitTest(62,190)==zato::TA_LANG && renderer.hitTest(155,190)==zato::TA_LOG, "radio zones");
+        } else if (style==1) {
+            check(renderer.hitTest(270,170)==zato::TA_MENU && renderer.hitTest(150,110)==zato::TA_NONE,
+                  "grid menu and empty quick load");
+        } else {
+            check(renderer.hitTest(290,220)==zato::TA_MENU && renderer.hitTest(150,110)==zato::TA_NEXT &&
+                  renderer.hitTest(185,220)==zato::TA_NONE,"archive menu, advance and empty quick load");
+        }
+        check(state.handlePanelInput(KEY_A,0),"A commits panel change");
+        check(vm.saveSettings(), "save panel");
+        state.bottom_style=style;
+        check(vm.loadSettings() && state.bottom_style==(style+1)%3,"panel saved");
     }
-    puts("[GATE2] panel cycle, radio buttons and movie language OK");
+    state.subtitle_dock=zato::SubtitleDock::BOTTOM_SCREEN;
+    render();
+    check(renderer.hitTest(95,220)==zato::TA_NONE && renderer.hitTest(280,220)==zato::TA_MENU &&
+          renderer.hitTest(160,110)==zato::TA_NEXT, "reader menu, advance and empty quick load");
+    state.slot_exists[0]=true;
+    render();
+    check(renderer.hitTest(95,220)==zato::TA_QLOAD, "reader quick load");
+    state.subtitle_dock=zato::SubtitleDock::TOP_SCREEN;
+    state.bottom_style=2;
+    render();
+    check(renderer.hitTest(185,220)==zato::TA_QLOAD, "archive quick load");
+    state.bottom_style=1;
+    render();
+    check(renderer.hitTest(150,110)==zato::TA_QLOAD, "grid quick load");
+    state.slot_exists[0]=false;
+    state.bottom_style=0;
+    puts("[GATE2] inactive panel headers, bottom menus and quick load zones OK");
     check(vm.musicLibrary().empty(),"locked library");
     screen.mode=zato::AppMode::Title;
     render();
@@ -284,6 +317,7 @@ int main(int argc, char** argv) {
             vm.clearPendingMovie();
         }
         vm.update(0.1f);
+        check(vm.rollbackDepth()==vm.backlog().size(),"one rollback target per history row");
         vm.recordReading(.016f);
         unsigned lines=state.read_lines, elapsed=state.read_ms;
         state.show_menu=true;
@@ -317,6 +351,7 @@ int main(int argc, char** argv) {
                 check(st.text_zh.find("【") != std::string::npos &&
                       st.text_zh.find("【") == st.text_zh.rfind("【"), "one ending translation");
                 check(!vm.isNoWait(), "final extend waits for input");
+                check(vm.saveSlot(4), "save continued sentence");
             }
             auto expression = [&](char actor) {
                 int visible = 0, hidden = 0;
@@ -422,9 +457,23 @@ int main(int argc, char** argv) {
     check(school && cafe, "ep1_00818 + ep2d1_02621 reached");
     for (bool seen : visited) check(seen, "chapter reachable from start");
     printf("[GATE2] ADV, NVL, centered, CJK, both portraits, all chapters OK\n");
+    check(vm.backlog().size()==128, "history reached capacity");
+    const auto expected = vm.backlog()[vm.backlog().size()-6];
+    state.auto_play=true;
+    check(vm.jumpToBacklogOffset(5) && !state.auto_play && state.text_en==expected.text_en &&
+          state.text_zh==expected.text_zh && vm.backlog().size()==123 &&
+          vm.backlog().back().text_en==expected.text_en,"rewind after history eviction");
+    check(vm.rollback() && vm.backlog().size()==122 &&
+          vm.backlog().back().text_zh==state.text_zh, "rewind again after history jump");
+    check(vm.loadSlot(4) && vm.rollbackDepth()==1 && vm.backlog().size()==1 &&
+          state.text_en.find("I LOVE YOU.")!=std::string::npos &&
+          state.text_en==vm.backlog().back().text_en,"continued sentence restored as one row");
+    state.auto_play=state.hide_ui=state.peek_zh_toggled=true;
     // 3. Verify all 10 chapters are reachable
     for (uint32_t c = 0; c < chapters.size(); ++c) {
         vm.jumpToChapter(c);
+        check(vm.backlog().size()<=1 && vm.rollbackDepth()==vm.backlog().size() &&
+              !state.auto_play && !state.hide_ui && !state.peek_zh_toggled,"chapter resets old session");
         check(vm.state().current_chapter == chapters[c], "vm.state().current_chapter == chapters[c]");
     }
 
@@ -457,8 +506,16 @@ int main(int argc, char** argv) {
     check(!vm.loadSlot(1), "!vm.loadSlot(1)");
 
     check(vm.pc()==before_bad_load, "corrupt load preserves progress");
+    check(vm.loadSlot(zato::ScriptVM::kAuto) && vm.backlog().size()==1, "load chapter dialogue");
     check(vm.saveSlot(0), "quick save");
-    for (int i=0;i<20;++i) check(vm.loadSlot(0), "repeat quick load");
+    for (int i=0;i<20;++i) {
+        state.auto_play=state.hide_ui=state.show_backlog=state.peek_zh_toggled=true;
+        state.backlog_scroll=5;
+        check(vm.loadSlot(0) && vm.backlog().size()==1 && vm.rollbackDepth()==1 &&
+              !state.auto_play && !state.hide_ui && !state.show_backlog && !state.peek_zh_toggled &&
+              state.backlog_scroll==0 && vm.backlog().back().text_en==state.text_en,"repeat quick load");
+    }
+    puts("[GATE2] full history rewind, continued saves and chapter reset OK");
     puts("[GATE2] preview, radio, grid, archive and 20 quick loads OK");
 
     // 5. Verify v2 save migration with out-of-range enums safely clamped (B-10)

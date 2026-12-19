@@ -1248,7 +1248,7 @@ void Renderer::drawTop(C3D_RenderTarget* target, const RenderState& st, const Ui
         font_.drawCentered(200,78,si,ui(styles[st.preview_style],st.lang_mode),COL_AMBER,.4f);
         font_.drawCentered(200,110,si,"<   >      " + ui(UI_STYLE_APPLY,st.lang_mode) + "      " + ui(UI_BACK,st.lang_mode),COL_WHITE,.4f);
         if (st.poem || st.subtitle_dock == SubtitleDock::BOTTOM_SCREEN)
-            font_.drawCentered(200,144,font_.sizeIndex(12),ui(UI_STYLE_HINT,st.lang_mode),COL_MUTED,.4f);
+            font_.drawCentered(200,144,font_.sizeIndex(12),ui(st.poem ? UI_STYLE_HINT : UI_STYLE_DOCK,st.lang_mode),COL_MUTED,.4f);
         return;
     }
     const float img_shift = eye * 3.5f;
@@ -1409,11 +1409,12 @@ void Renderer::drawClassicBottom(const RenderState& st) {
     const float bw = 50.0f, gap = 2.0f, sx = 5.0f;
     for (int i = 0; i < 6; ++i) {
         float bx = sx + i * (bw + gap);
-        regions_.push_back({bx, 204.0f, bw, 32.0f, dock[i].action});
+        const bool enabled = dock[i].action != TA_QLOAD || st.slot_exists[0];
+        if (enabled) regions_.push_back({bx, 204.0f, bw, 32.0f, dock[i].action});
         C2D_DrawRectSolid(bx, 204.0f, 0.28f, bw, 32.0f, COL_BTN);
         drawFrame(bx, 204.0f, bw, 32.0f, dock[i].active ? COL_AMBER : COL_LINE, 1.0f, 0.29f);
-        font_.drawCentered(bx + bw * 0.5f, 207.0f, si12, ui(dock[i].label, st.lang_mode), COL_WHITE, 0.30f);
-        font_.drawCentered(bx + bw * 0.5f, 221.0f, si12, dock[i].key, COL_AMBER, 0.30f);
+        font_.drawCentered(bx + bw * 0.5f, 207.0f, si12, ui(dock[i].label, st.lang_mode), enabled ? COL_WHITE : COL_MUTED, 0.30f);
+        font_.drawCentered(bx + bw * 0.5f, 221.0f, si12, dock[i].key, enabled ? COL_AMBER : COL_MUTED, 0.30f);
     }
 }
 
@@ -1566,7 +1567,8 @@ void Renderer::drawReader(const RenderState& st) {
     static const int labels[5] = {UI_BTN_QSAVE, UI_BTN_QLOAD, UI_BTN_LANG, UI_DOCK_TOP_BTN, UI_BTN_MENU};
     static const uint32_t actions[5] = {TA_QSAVE, TA_QLOAD, TA_LANG, TA_DOCK, TA_MENU};
     for (int i = 0; i < 5; ++i) {
-        drawButton(6.0f + i * 62.0f, 210.0f, 58.0f, 26.0f, ui(labels[i], st.lang_mode), "", false, true, actions[i]);
+        const bool enabled = actions[i] != TA_QLOAD || st.slot_exists[0];
+        drawButton(6.0f + i * 62.0f, 210.0f, 58.0f, 26.0f, ui(labels[i], st.lang_mode), "", false, enabled, actions[i]);
     }
 }
 
@@ -1648,7 +1650,7 @@ void Renderer::drawSettingsList(const RenderState& st) {
         float y = Renderer::kSettingsStartY + static_cast<float>(vis) * Renderer::kSettingsRowH;
         bool sel = (st.menu_cursor == i);
         const bool disabled = !settingEnabled(st.cinema, i);
-        if (!disabled) regions_.push_back({8.0f, y, kBotW - 20.0f, Renderer::kSettingsBoxH,
+        if (!disabled && i != kPanelRow) regions_.push_back({8.0f, y, kBotW - 20.0f, Renderer::kSettingsBoxH,
                              TA_ROW0 + static_cast<uint32_t>(i)});
         C2D_DrawRectSolid(6.0f, y, 0.29f, kBotW - 18.0f, Renderer::kSettingsBoxH,
                           sel ? COL_BTN_ON : COL_BTN);
@@ -1668,11 +1670,17 @@ void Renderer::drawSettingsList(const RenderState& st) {
         } else if (i == 1) {
             snprintf(val, sizeof(val), "< %s >", ui(st.subtitle_dock == SubtitleDock::TOP_SCREEN ? UI_DOCK_TOP : UI_DOCK_BOTTOM,
                                                    st.lang_mode).c_str());
-        } else if (i == 2) {
+        } else if (i == kPanelRow) {
             const int names[]={UI_STYLE_RADIO,UI_STYLE_GRID,UI_STYLE_ARCHIVE};
             const auto color=sel ? COL_AMBER : COL_WHITE;
-            font_.drawCentered(151,textY,si,"<",color,.32f);
-            font_.drawCentered(222,textY,si,ui(names[st.bottom_style],st.lang_mode),color,.32f);
+            // The whole row cycles except for the two explicit controls on top.
+            regions_.push_back({8,y,300,kSettingsBoxH,TA_PANEL_NEXT});
+            regions_.push_back({100,y,48,kSettingsBoxH,TA_PANEL_PREVIEW});
+            regions_.push_back({148,y,34,kSettingsBoxH,TA_PANEL_PREV});
+            drawFrame(100,y+1,48,kSettingsBoxH-2,COL_LINE,1,.32f);
+            font_.drawCentered(124,textY,si,ui(UI_STYLE_PREVIEW,st.lang_mode),COL_WHITE,.34f);
+            font_.drawCentered(165,textY,si,"<",color,.32f);
+            font_.drawCentered(233,textY,si,ui(names[st.bottom_style],st.lang_mode),color,.32f);
             font_.drawCentered(293,textY,si,">",color,.32f);
             continue;
         } else if (i == 3) {
@@ -2179,13 +2187,6 @@ void Renderer::drawBottom(const RenderState& st, const UiState& ui_state,
             else if (st.bottom_style == 1) drawDashboard(st);
             else if (st.bottom_style == 2) drawClassicBottom(st);
             else drawArchiveBottom(st);
-            if (!st.show_menu && !st.show_backlog && !st.immersive &&
-                st.subtitle_dock==SubtitleDock::TOP_SCREEN && !st.poem) {
-                const int names[]={UI_STYLE_RADIO,UI_STYLE_GRID,UI_STYLE_ARCHIVE};
-                drawFrame(94,0,132,24,COL_AMBER,1,.47f);
-                font_.drawCentered(160,4,font_.sizeIndex(12),ui(names[st.bottom_style],st.lang_mode)+"  >",COL_AMBER,.48f);
-                regions_.push_back({94,0,132,26,TA_STYLE});
-            }
             if (st.stamp_time>0 && !st.show_menu && !st.show_backlog && !st.immersive &&
                 !st.poem && st.subtitle_dock==SubtitleDock::TOP_SCREEN) {
                 float y=75.f-12.f*std::max(0.f,(st.stamp_time-.7f)/.15f);

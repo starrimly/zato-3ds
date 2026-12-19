@@ -146,6 +146,8 @@ enum UiStr : int {
     UI_STYLE_RADIO = 140,
     UI_STYLE_APPLY = 141,
     UI_STYLE_HINT = 142,
-    UI_COUNT = 143
+    UI_STYLE_PREVIEW = 143,
+    UI_STYLE_DOCK = 144,
+    UI_COUNT = 145
 };
 } // namespace zato
