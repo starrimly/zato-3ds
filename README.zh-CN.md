@@ -12,7 +12,7 @@
   <img alt="平台：全系 6 机种 3DS/2DS" src="https://img.shields.io/badge/Platform-全系%206%20机种%203DS%2F2DS-A33A3A?style=flat-square">
   <img alt="引擎：自研 C++17 与 libctru" src="https://img.shields.io/badge/Engine-自研%20C%2B%2B17%20%26%20libctru-335C81?style=flat-square">
   <img alt="文本：英/中/双语 100%" src="https://img.shields.io/badge/Text-英%2F简中%2F双语%20100%25-8C5A2B?style=flat-square">
-  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v4.1.0"><img alt="版本：v4.1.0" src="https://img.shields.io/badge/Release-v4.1.0-E8D47A?style=flat-square"></a>
+  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v4.1.1"><img alt="版本：v4.1.1" src="https://img.shields.io/badge/Release-v4.1.1-E8D47A?style=flat-square"></a>
   <a href="LICENSE"><img alt="许可证：MIT，仅限代码" src="https://img.shields.io/badge/License-MIT%20%28仅限代码%29-2F6B4F?style=flat-square"></a>
 </p>
 
@@ -21,8 +21,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v4.1.0">下载 v4.1.0</a> ·
-  <a href="docs/RELEASE_v4.1.0.md">v4.1.0 更新说明</a> ·
+  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v4.1.1">下载 v4.1.1</a> ·
+  <a href="docs/RELEASE_v4.1.1.md">v4.1.1 更新说明</a> ·
   <a href="docs/ENGINE_V3.md">引擎技术记录</a> ·
   <a href="https://store.steampowered.com/app/4122860/">Steam 原作页面</a>
 </p>
@@ -33,11 +33,13 @@
 
 本项目并非套壳运行 Ren'Py，而是将全十章原作脚本编译为自定义字节码，由从零编写的 **C++17 + `libctru` / `Citro2D` 原生引擎** 驱动。上屏以可选裸眼 3D 或 800 × 240 宽屏呈现 1986 年冬夜的雪景与立绘，下屏化身一台实时运转的**苏联短波收音机与档案台**，同步显示当前播送曲目、故事日期与阅读进度。
 
-## v4.1.0 · 下屏切换与回读修复
+## v4.1.1 · HOME 菜单新旋律
 
-[下载 CIA](https://github.com/starrimly/zato-3ds/releases/download/v4.1.0/zato-3ds.cia) · [校验文件](https://github.com/starrimly/zato-3ds/releases/download/v4.1.0/SHA256SUMS.txt) · [更新说明](docs/RELEASE_v4.1.0.md)
+[下载 CIA](https://github.com/starrimly/zato-3ds/releases/download/v4.1.1/zato-3ds.cia) · [校验文件](https://github.com/starrimly/zato-3ds/releases/download/v4.1.1/SHA256SUMS.txt) · [更新说明](docs/RELEASE_v4.1.1.md)
 
-**已装过 v4.1.0？** 12 月 19 日的修订包沿用原版本号。请重新下载 CIA 和校验文件，核对后安装。旧存档和阅读记录可以继续使用。
+在 3DS HOME 菜单选中游戏图标时，可以听到原声曲《Light》的三秒片段。感谢 [LowVH](https://github.com/LowVH) 在 [#2](https://github.com/starrimly/zato-3ds/issues/2) 中分享这段剪辑。旧存档和阅读记录可以继续使用。
+
+### 下屏与阅读操作
 
 **切换下屏风格**　在标题或游戏内打开「设置 → 下屏风格」。点当前名称或按 **A**，就会按电台 → 九宫格 → 苏联档案的顺序切换并保存。也可以按左右键或点箭头。三个面板都保留底部菜单，阅读时已移除顶部的风格名和切换热区。
 
@@ -69,15 +71,15 @@
 
 ## 工程规模与实测数据
 
-| 维度 | 当前验证基线（`v4.1.0` 正式版） |
+| 维度 | 当前验证基线（`v4.1.1` 正式版） |
 | --- | --- |
-| **自研代码量** | **16,598 行** — 22 个 C++17 引擎源文件（9,688 行）+ 24 个 Python 编译/烘焙/门禁脚本（6,910 行） |
+| **自研代码量** | **16,618 行** — 22 个 C++17 引擎源文件（9,688 行）+ 24 个 Python 编译/烘焙/门禁脚本（6,930 行） |
 | **剧本虚拟机** | **17,514 条字节码指令**（`.zbin v2`，214 KB）· 10 章节 · 13 组动画 · 46 项画廊 · 0 缺失资源 |
 | **本地化与字库** | **11,951 条对白 / 11,975 条总文本**（100% 汉化）· **11,004 个字形**（中/英/俄）压入 **3 张 A8 图集（仅占 3.0 MiB 内存）** |
 | **烘焙资源** | **528** 张 ETC1 纹理（含 **209** 张原生 `800 × 240` 宽屏）· **260** 张缩略图 · **82** 个 WAV（**38** 首无缝循环 BGM）· 3D HOME 横幅（`141,280 B`） |
 | **实机表现** | `v3.0.0` 于 New 3DS XL 序章至第一章 10 次采样中位帧率 **59.8 FPS**（59.5–59.9 FPS），片头播放 **1,741 帧**无迟到帧记录 |
 
-## 按键速查（`v4.1.0`）
+## 按键速查（`v4.1.1`）
 
 | 场景 | 操作说明 |
 | --- | --- |
@@ -121,6 +123,7 @@ Steam 原作资源 (.rpa / .rpyc / 音视频)
 
 ## 致谢与许可
 
+- 感谢 [LowVH](https://github.com/LowVH) 为 HOME 菜单横幅剪辑《Light》。
 - **原作版权**：原作由 **FERRY (Nopanamaman)** 创作，所有原始剧本、美术、音乐与配音版权均归各自权利人所有。本项目由社区独立制作，与原作团队及任天堂无关。
 - **社区鸣谢**：感谢中文汉化社区、提供实机测试照片的各位玩家，以及 Gemini Neon。
 - **开源许可**：本移植引擎与构建工具代码采用 [MIT 许可证](LICENSE)；音乐、朗诵、字体与第三方库声明见 [THIRD_PARTY.md](THIRD_PARTY.md)。

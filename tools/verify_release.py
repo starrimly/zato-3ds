@@ -1,6 +1,7 @@
 """Cross-check the release files without regenerating them."""
 import hashlib
 import json
+import wave
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,7 +18,7 @@ def main():
     report = (DIST / "build_metrics.json").read_bytes()
     check(report == (ROOT / "docs/build_metrics.json").read_bytes(), "different build reports")
     data = json.loads(report)
-    check(data["version"] == "4.1.0", "release version")
+    check(data["version"] == "4.1.1", "release version")
     probe = (DIST / "azahar-v3-audio-probe.log").read_text("utf8").splitlines()
     tracks = (ROOT / "tools/vm_headless_test/bgm_tracks.txt").read_text("utf8").splitlines()
     engine = hashlib.sha256((ROOT / "source_engine/src/audio_engine.cpp").read_bytes()).hexdigest()
@@ -29,7 +30,8 @@ def main():
     check({t["tex_id"] for t in thumbs} == {t["id"] for t in textures if t["baked_size"][0] >= 380}
           and all((DIST / "romfs_win/thumb" / t["name"]).is_file() for t in thumbs), "save thumbnails")
     artifacts, script = data["artifacts"], data["script"]
-    digest = hashlib.sha256(cia.read_bytes()).hexdigest()
+    package = cia.read_bytes()
+    digest = hashlib.sha256(package).hexdigest()
     size = cia.stat().st_size
     check(size and size == artifacts["cia_bytes"] and digest == artifacts["sha256"], "CIA")
     dsx = DIST / "zato-3ds.3dsx"
@@ -48,7 +50,12 @@ def main():
     check(script["translated_strings"] == script["total_strings"] == 11975 and
           script["translated_zh_lines"] == script["dialogue_lines"] == 11951 and
           script["missing_tex_count"] == script["missing_snd_count"] == 0, "script counts")
-    check((DIST / "banner.bnr").stat().st_size == artifacts["banner_bytes"] <= 262144, "banner")
+    banner = (DIST / "banner.bnr").read_bytes()
+    check(len(banner) == artifacts["banner_bytes"] <= 262144 and banner in package, "CIA banner")
+    with wave.open(str(ROOT / "assets_native/banner_audio.wav"), "rb") as audio:
+        check(audio.getparams()[:4] == (1, 2, 16000, 48000), "banner WAV format")
+        pcm = audio.readframes(48000)
+    check(len(pcm) == 96000 and any(pcm) and banner.endswith(pcm), "banner PCM")
     check(script["zbin_bytes"] == (DIST / "romfs_win/script.zbin").stat().st_size, "script size")
     zsub = (DIST / "romfs_win/intro_subs.zsub").stat().st_size
     check(0 < zsub < 4096, "opening subtitles")

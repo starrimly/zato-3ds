@@ -2,6 +2,7 @@
 
 The native port and build tools by starrim are distributed with the accompanying MIT [LICENSE](LICENSE).
 Thank you to Gemini Neon and the Chinese translation community.
+Thanks to [LowVH](https://github.com/LowVH) for editing the soundtrack piece *Light* into the [HOME Menu jingle](https://github.com/starrimly/zato-3ds/issues/2).
 
 FERRY (Nopanamaman) created *Z.A.T.O. // I Love the World and Everything In It*.
 The original credits name Abstraction, Kirk Osamayo, Oleg Mazur, Julia Felix and WELC0MEИ0 for music,

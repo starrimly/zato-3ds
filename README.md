@@ -12,7 +12,7 @@
   <img alt="Platform: All 6 3DS/2DS Models" src="https://img.shields.io/badge/Platform-All%206%203DS%2F2DS%20Models-A33A3A?style=flat-square">
   <img alt="Engine: Custom C++17 & libctru" src="https://img.shields.io/badge/Engine-Custom%20C%2B%2B17%20%26%20libctru-335C81?style=flat-square">
   <img alt="Languages: EN / ZH / Bilingual" src="https://img.shields.io/badge/Text-EN%20%2F%20ZH%20%2F%20Bilingual%20100%25-8C5A2B?style=flat-square">
-  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v4.1.0"><img alt="Release: v4.1.0" src="https://img.shields.io/badge/Release-v4.1.0-E8D47A?style=flat-square"></a>
+  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v4.1.1"><img alt="Release: v4.1.1" src="https://img.shields.io/badge/Release-v4.1.1-E8D47A?style=flat-square"></a>
   <a href="LICENSE"><img alt="License: MIT (Code Only)" src="https://img.shields.io/badge/License-MIT%20%28Code%20Only%29-2F6B4F?style=flat-square"></a>
 </p>
 
@@ -21,8 +21,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v4.1.0">Download v4.1.0</a> ·
-  <a href="docs/RELEASE_v4.1.0.md">v4.1.0 Notes</a> ·
+  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v4.1.1">Download v4.1.1</a> ·
+  <a href="docs/RELEASE_v4.1.1.md">v4.1.1 Notes</a> ·
   <a href="docs/ENGINE_V3.md">Engine Notes</a> ·
   <a href="https://store.steampowered.com/app/4122860/">Original Game on Steam</a>
 </p>
@@ -33,9 +33,11 @@ An unofficial native Nintendo 3DS and 2DS port of FERRY’s Soviet closed-city m
 
 Instead of wrapping Ren'Py, this project compiles the entire 10-chapter game into a custom bytecode VM and renders it through a from-scratch **C++17 + `libctru` / `Citro2D`** engine tuned for dual-screen handheld reading. The upper screen frames winter 1986 in optional stereoscopic 3D or crisp 800 × 240 wide mode; the touch screen becomes a live **Soviet shortwave radio & archive console** tracking the current broadcast, story date, and chapter progress.
 
-## New in v4.1.0
+## New in v4.1.1
 
-**Already on v4.1.0?** The December 19 revision keeps the same version number. Download the [CIA and checksum](#release-file) again and verify the package before installing. Your saves and reading journal carry over.
+Select Z.A.T.O. on the Nintendo 3DS HOME Menu to hear a three-second edit of “Light” from the soundtrack. Thanks to [LowVH](https://github.com/LowVH) for sharing the jingle in [#2](https://github.com/starrimly/zato-3ds/issues/2). Your saves and reading journal carry over.
+
+### Panel and reading controls
 
 **Switch panels.** Open **Settings → Bottom Panel** from the title or the in-game menu. Tap the current name or press **A** to cycle through Radio, Quick Grid and Soviet Archive. The arrows and D-pad also apply and save the change immediately. All three panels keep their bottom menu buttons. The panel name and its touch target have been removed from the top of the reading screen.
 
@@ -69,15 +71,15 @@ Existing saves carry over. The separate reading journal at `/3ds/zato-3ds/readin
 
 ## By the Numbers
 
-| Area | Verified Scope (`v4.1.0` Build) |
+| Area | Verified Scope (`v4.1.1` Build) |
 | --- | --- |
-| **Custom Codebase** | **16,598 lines** — 22 C++17 engine files (9,688 LOC) + 24 Python compiler/baker/gate tools (6,910 LOC) |
+| **Custom Codebase** | **16,618 lines** — 22 C++17 engine files (9,688 LOC) + 24 Python compiler/baker/gate tools (6,930 LOC) |
 | **Compiled Script VM** | **17,514 bytecode ops** (`.zbin v2`, 214 KB) · 10 chapters · 13 animations · 46 gallery entries · 0 missing assets |
 | **Localization & Typography** | **11,951 dialogue / 11,975 total strings** (100% ZH) · **11,004 glyphs** (CJK/Latin/Cyrillic) in **3 × A8 atlases (3.0 MiB RAM)** |
 | **Baked Media** | **528** ETC1 `.t3x` textures (**209** native `800 × 240` wide) · **260** save/gallery thumbnails · **82** WAVs (**38** gapless BGM loops) · 3D HOME banner (`141,280 B`) |
 | **Hardware Benchmark** | **59.8 FPS median** (59.5–59.9 FPS across 10 prologue/Ch.1 samples on New 3DS XL, `v3.0.0`); opening played **1,741 frames** with 0 late frames logged |
 
-## Controls (`v4.1.0`)
+## Controls (`v4.1.1`)
 
 | Screen | Controls |
 | --- | --- |
@@ -120,6 +122,8 @@ python tools/rpyc_extract.py
 .\scripts\build_all.ps1
 ```
 
+The first build downloads [LowVH’s WAV](https://github.com/user-attachments/files/36615877/sound.zaro.wav) and checks its SHA-256. For offline builds, save the same file as `assets_native/lowvh-light.wav` beforehand.
+
 To rerun individual verification gates from the repository root:
 
 | Check | Command | What It Verifies |
@@ -134,18 +138,19 @@ Gate 2 runs compiled VM, text, audio-decoder, and layout code on the host with d
 
 ## Release file
 
-[Download v4.1.0 CIA](https://github.com/starrimly/zato-3ds/releases/download/v4.1.0/zato-3ds.cia) · [SHA256SUMS.txt](https://github.com/starrimly/zato-3ds/releases/download/v4.1.0/SHA256SUMS.txt)
+[Download v4.1.1 CIA](https://github.com/starrimly/zato-3ds/releases/download/v4.1.1/zato-3ds.cia) · [SHA256SUMS.txt](https://github.com/starrimly/zato-3ds/releases/download/v4.1.1/SHA256SUMS.txt)
 
 <!-- metrics -->
 11,951 dialogue entries · 11,975 total strings · 528 textures · 3 A8 pages · 141,280 B banner
 
-zato-3ds.cia · 162,599,872 B · SHA256 `3e339129021474043fe4d882892772e12c783e42e0e9dff30378652fc011771a`
+zato-3ds.cia · 162,599,872 B · SHA256 `c90b40f1a8915221d0e59fa106d7a4a5c517c89023279974b3f9bdecac91e8bd`
 <!-- /metrics -->
 
 Verify with `Get-FileHash .\zato-3ds.cia -Algorithm SHA256` against `SHA256SUMS.txt` before installing. See [build_metrics.json](docs/build_metrics.json) for the full machine-generated breakdown. For hardware frame profiling, copy `/3ds/zato-3ds/audit_log.txt` from your SD card and run `python tools/frame_stats.py dist/audit_log.txt`.
 
 ## Credits & License
 
+- [LowVH](https://github.com/LowVH) edited “Light” for the HOME Menu banner.
 - **Original Game**: Created by **FERRY (Nopanamaman)**. This community port is independent of the original creator and Nintendo.
 - **Community**: Thanks to the Chinese translation community, the players who captured real-hardware test photos, and Gemini Neon.
 - **License**: Port engine and build tooling are released under the [MIT License](LICENSE). Original script, artwork, music, and voice recordings belong to their respective copyright holders. See [THIRD_PARTY.md](THIRD_PARTY.md) for full music, voice, typeface, and library notices.

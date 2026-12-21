@@ -4,13 +4,43 @@
 The RSF is intentionally not generated here: assets_native/zato.rsf is the
 single source of truth for makerom AccessControlInfo / SystemControlInfo.
 """
+import hashlib
 import subprocess
+import sys
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 
+def make_jingle(output: Path) -> None:
+    # Cache LowVH's edit outside Git, like the other soundtrack assets.
+    source = output.with_name("lowvh-light.wav")
+    if source.exists():
+        data = source.read_bytes()
+    else:
+        import requests
+        response = requests.get("https://github.com/user-attachments/files/36615877/sound.zaro.wav", timeout=30)
+        response.raise_for_status()
+        data = response.content
+    if hashlib.sha256(data).hexdigest() != "d2c8d214b5ba16006525b68678f0b80830052f95992ac443fb9b12e5202138f0":
+        raise ValueError(f"Unexpected issue #2 audio. Check {source} against LowVH's attachment.")
+    if not source.exists():
+        source.write_bytes(data)
+
+    # Pad the 2.997s edit to 48,000 mono samples for the 3D banner.
+    filters = "afade=t=out:st=2.97:d=0.03,apad=whole_dur=3"
+    subprocess.run([
+        "ffmpeg", "-y", "-v", "error", "-i", str(source),
+        "-t", "3", "-af", filters, "-ar", "16000", "-ac", "1",
+        "-c:a", "pcm_s16le", str(output),
+    ], check=True)
+    print(f"[BANNER] Audio (16kHz mono) -> {output} (from {source.name})")
+
+
 def main() -> None:
     root = Path(__file__).resolve().parent.parent
+    if "--audio-only" in sys.argv:
+        make_jingle(root / "assets_native/banner_audio.wav")
+        return
     raw = root / "raw_steam_assets"
     out = root / "assets_native"
     out.mkdir(parents=True, exist_ok=True)
@@ -78,24 +108,7 @@ def main() -> None:
     canvas.save(banner_out)
     print(f"[BANNER] Transparent Floating 3D Emblem -> {banner_out}")
 
-    # 3. 3-second looping Home Menu jingle WAV (22050Hz mono/stereo for bannertool)
-    bgm_candidates = [
-        raw / "audio" / "intro_op.ogg",
-        raw / "audio" / "daily.mp3",
-        raw / "audio" / "clouds.mp3",
-    ]
-    banner_wav = out / "banner_audio.wav"
-    src_bgm = next((p for p in bgm_candidates if p.exists()), None)
-    if src_bgm:
-        cmd = [
-            "ffmpeg", "-y", "-v", "error",
-            "-ss", "0", "-t", "3.0", "-i", str(src_bgm),
-            "-af", "afade=t=in:st=0:d=0.20,afade=t=out:st=2.35:d=0.65",
-            "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le",
-            str(banner_wav),
-        ]
-        subprocess.run(cmd, check=True)
-        print(f"[BANNER] Audio (3s 16kHz mono) -> {banner_wav} (from {src_bgm.name})")
+    make_jingle(out / "banner_audio.wav")
 
     # 4. RSF is maintained solely at assets_native/zato.rsf (never overwritten here).
     print("[banner_assets] RSF is maintained solely at assets_native/zato.rsf (skipped generation).")

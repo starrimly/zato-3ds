@@ -178,7 +178,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
     ensureLogDir();
     {
         char hwmsg[96];
-        snprintf(hwmsg, sizeof(hwmsg), "start hw=%s n3ds=%d wide=%d 3d=%d version=4.1.0",
+        snprintf(hwmsg, sizeof(hwmsg), "start hw=%s n3ds=%d wide=%d 3d=%d version=4.1.1",
                  hw.modelName(), hw.is_new_3ds ? 1 : 0,
                  hw.supports_wide ? 1 : 0, hw.supports_3d ? 1 : 0);
         logBootStep(hwmsg);

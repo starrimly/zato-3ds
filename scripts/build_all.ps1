@@ -33,6 +33,8 @@ try {
         $cgfx = "build/pycgfx_venv/Scripts/python.exe"
         if (-not (Test-Path -LiteralPath $cgfx)) { $cgfx = "python" }
         Invoke-ZatoStep $cgfx tools/compile_banner_cgfx.py
+    } else {
+        Invoke-ZatoStep python tools/banner_assets.py --audio-only
     }
 
     & $Docker run --rm -v "$($Root):/work" -w /work devkitpro/devkitarm:latest bash -lc "make -C source_engine clean && bash scripts/docker_build_3ds.sh" *> dist/arm.log
