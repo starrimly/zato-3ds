@@ -1,7 +1,9 @@
 """Cross-check the release files without regenerating them."""
 import hashlib
 import json
+import struct
 import wave
+from array import array
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,12 +15,38 @@ def check(ok, label):
         raise SystemExit(f"[VERIFY FAIL] {label}")
 
 
+def verify_banner_audio(banner, wav):
+    # CBMD embeds a BCWAV with planar samples, unlike the interleaved input WAV.
+    def u32(offset):
+        check(0 <= offset <= len(banner) - 4, "banner offset")
+        return struct.unpack_from("<I", banner, offset)[0]
+
+    cwav = u32(0x84)
+    check(banner[:4] == b"CBMD" and banner[cwav:cwav+4] == b"CWAV", "banner CWAV")
+    info = cwav + u32(cwav + 0x18)
+    data = cwav + u32(cwav + 0x24)
+    check(banner[info:info+4] == b"INFO" and banner[data:data+4] == b"DATA", "CWAV blocks")
+    check(u32(info + 8) == 1 and u32(info + 12) == 16000, "CWAV PCM16, no loop, 16 kHz")
+    frames = u32(info + 20)
+    table = info + 28
+    check(u32(table) == 2 and 0 < frames <= 48000, "HOME Menu requires stereo up to 3s")
+    with wave.open(str(wav), "rb") as audio:
+        check(audio.getparams()[:4] == (2, 2, 16000, frames), "banner WAV format")
+        pcm = array("h", audio.readframes(frames))
+    for channel in range(2):
+        descriptor = table + u32(table + 8 + 8 * channel)
+        start = data + 8 + u32(descriptor + 4)
+        samples = pcm[channel::2].tobytes()
+        check(len(samples) == frames * 2 and any(samples) and
+              banner[start:start+len(samples)] == samples, f"banner PCM channel {channel}")
+
+
 def main():
     cia = DIST / "zato-3ds.cia"
     report = (DIST / "build_metrics.json").read_bytes()
     check(report == (ROOT / "docs/build_metrics.json").read_bytes(), "different build reports")
     data = json.loads(report)
-    check(data["version"] == "4.1.1", "release version")
+    check(data["version"] == "4.1.2", "release version")
     probe = (DIST / "azahar-v3-audio-probe.log").read_text("utf8").splitlines()
     tracks = (ROOT / "tools/vm_headless_test/bgm_tracks.txt").read_text("utf8").splitlines()
     engine = hashlib.sha256((ROOT / "source_engine/src/audio_engine.cpp").read_bytes()).hexdigest()
@@ -52,10 +80,7 @@ def main():
           script["missing_tex_count"] == script["missing_snd_count"] == 0, "script counts")
     banner = (DIST / "banner.bnr").read_bytes()
     check(len(banner) == artifacts["banner_bytes"] <= 262144 and banner in package, "CIA banner")
-    with wave.open(str(ROOT / "assets_native/banner_audio.wav"), "rb") as audio:
-        check(audio.getparams()[:4] == (1, 2, 16000, 48000), "banner WAV format")
-        pcm = audio.readframes(48000)
-    check(len(pcm) == 96000 and any(pcm) and banner.endswith(pcm), "banner PCM")
+    verify_banner_audio(banner, ROOT / "assets_native/banner_audio.wav")
     check(script["zbin_bytes"] == (DIST / "romfs_win/script.zbin").stat().st_size, "script size")
     zsub = (DIST / "romfs_win/intro_subs.zsub").stat().st_size
     check(0 < zsub < 4096, "opening subtitles")

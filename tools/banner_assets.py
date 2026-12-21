@@ -26,14 +26,14 @@ def make_jingle(output: Path) -> None:
     if not source.exists():
         source.write_bytes(data)
 
-    # Pad the 2.997s edit to 48,000 mono samples for the 3D banner.
-    filters = "afade=t=out:st=2.97:d=0.03,apad=whole_dur=3"
+    # HOME Menu requires stereo, <= 3 seconds. Keep the original 2.997s edit.
+    # https://3dbrew.org/wiki/CBMD#BCWAV
     subprocess.run([
         "ffmpeg", "-y", "-v", "error", "-i", str(source),
-        "-t", "3", "-af", filters, "-ar", "16000", "-ac", "1",
+        "-t", "3", "-ar", "16000", "-ac", "2",
         "-c:a", "pcm_s16le", str(output),
     ], check=True)
-    print(f"[BANNER] Audio (16kHz mono) -> {output} (from {source.name})")
+    print(f"[BANNER] Audio (16kHz stereo) -> {output} (from {source.name})")
 
 
 def main() -> None:
