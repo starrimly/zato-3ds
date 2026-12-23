@@ -9,11 +9,11 @@
 </p>
 
 <p align="center">
-  <img alt="平台：全系 6 机种 3DS/2DS" src="https://img.shields.io/badge/Platform-全系%206%20机种%203DS%2F2DS-A33A3A?style=flat-square">
-  <img alt="引擎：自研 C++17 与 libctru" src="https://img.shields.io/badge/Engine-自研%20C%2B%2B17%20%26%20libctru-335C81?style=flat-square">
-  <img alt="文本：英/中/双语 100%" src="https://img.shields.io/badge/Text-英%2F简中%2F双语%20100%25-8C5A2B?style=flat-square">
-  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v4.1.2"><img alt="版本：v4.1.2" src="https://img.shields.io/badge/Release-v4.1.2-E8D47A?style=flat-square"></a>
-  <a href="LICENSE"><img alt="许可证：MIT，仅限代码" src="https://img.shields.io/badge/License-MIT%20%28仅限代码%29-2F6B4F?style=flat-square"></a>
+  <code>全系 6 机种 3DS/2DS</code> ·
+  <code>自研 C++17 &amp; libctru</code> ·
+  <code>英 / 简中 / 双语 100%</code> ·
+  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v4.1.2"><code>v4.1.2</code></a> ·
+  <a href="LICENSE"><code>MIT（仅限代码）</code></a>
 </p>
 
 <p align="center">

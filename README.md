@@ -9,11 +9,11 @@
 </p>
 
 <p align="center">
-  <img alt="Platform: All 6 3DS/2DS Models" src="https://img.shields.io/badge/Platform-All%206%203DS%2F2DS%20Models-A33A3A?style=flat-square">
-  <img alt="Engine: Custom C++17 & libctru" src="https://img.shields.io/badge/Engine-Custom%20C%2B%2B17%20%26%20libctru-335C81?style=flat-square">
-  <img alt="Languages: EN / ZH / Bilingual" src="https://img.shields.io/badge/Text-EN%20%2F%20ZH%20%2F%20Bilingual%20100%25-8C5A2B?style=flat-square">
-  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v4.1.2"><img alt="Release: v4.1.2" src="https://img.shields.io/badge/Release-v4.1.2-E8D47A?style=flat-square"></a>
-  <a href="LICENSE"><img alt="License: MIT (Code Only)" src="https://img.shields.io/badge/License-MIT%20%28Code%20Only%29-2F6B4F?style=flat-square"></a>
+  <code>All 6 3DS/2DS Models</code> ·
+  <code>Custom C++17 &amp; libctru</code> ·
+  <code>EN / ZH / Bilingual 100%</code> ·
+  <a href="https://github.com/starrimly/zato-3ds/releases/tag/v4.1.2"><code>v4.1.2</code></a> ·
+  <a href="LICENSE"><code>MIT (Code Only)</code></a>
 </p>
 
 <p align="center">
