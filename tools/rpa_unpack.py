@@ -7,9 +7,7 @@ import pickle
 import zlib
 from pathlib import Path
 
-DEFAULT_STEAM_GAME_DIR = Path(
-    r"D:\Applications\Regular\Steam\steamapps\common\Z.A.T.O.  I Love the World and Everything In It\game"
-)
+DEFAULT_STEAM_GAME_DIR = Path(os.environ["ZATO_GAME"]) if os.environ.get("ZATO_GAME") else None
 
 
 def unpack_rpa(rpa_path: Path, out_dir: Path, manifest: dict) -> int:
@@ -54,8 +52,10 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=Path(__file__).resolve().parent.parent / "raw_steam_assets")
     args = parser.parse_args()
 
-    if not args.steam_game_dir.is_dir():
-        raise SystemExit(f"Steam game dir not found: {args.steam_game_dir}")
+    if args.steam_game_dir is None or not args.steam_game_dir.is_dir():
+        raise SystemExit(
+            "Steam game dir not found. Pass --steam-game-dir <path/to/game> or set the ZATO_GAME environment variable."
+        )
 
     args.out.mkdir(parents=True, exist_ok=True)
     manifest: dict = {}

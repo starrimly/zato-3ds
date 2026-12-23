@@ -24,8 +24,12 @@
   <a href="https://github.com/starrimly/zato-3ds/releases/tag/v4.1.2">Download v4.1.2</a> ·
   <a href="docs/RELEASE_v4.1.2.md">v4.1.2 Notes</a> ·
   <a href="docs/ENGINE_V3.md">Engine Notes</a> ·
-  <a href="https://store.steampowered.com/app/4122860/">Original Game on Steam</a>
+  <a href="https://store.steampowered.com/app/4122860/">Support Original on Steam</a> ·
+  <a href="#copyright-disclaimer--takedown">Copyright &amp; Takedown</a>
 </p>
+
+> [!IMPORTANT]
+> **Unofficial, non-commercial fan port.** This repository contains **engine source code, build tooling, and community localization only** — no original game packages, artwork, audio, video, fonts, or raw scripts are hosted in the Git tree. All original IP belongs to **FERRY (Nopanamaman)** and the respective creators. **Rights holders:** if any material requires credit correction or removal, please see [Copyright, Disclaimer &amp; Takedown](#copyright-disclaimer--takedown) for immediate priority removal.
 
 ---
 
@@ -60,14 +64,15 @@ The default shortwave radio follows the music with a five-segment level meter. I
 
 Existing saves carry over. The separate reading journal at `/3ds/zato-3ds/reading.bin` keeps your progress from v4.0.
 
-## Highlights
+## Why a Native Port? (Highlights)
 
-- **Dual-Screen Reading & Radio Console** — Keep classic ADV text on top, or press **SELECT** to move dialogue to the touch screen and give artwork the full upper display. Toggle between **Cinema** presentation (typewriter audio, vignette, speaker highlight) and **Clean Original** mode at any time.
-- **Instant EN / ZH / Bilingual Switching** — 100% coverage across all **11,951 dialogue entries** (11,975 script strings), validated against English character names and rich-text tags. Press **L** to cycle English, Simplified Chinese, or stacked EN+ZH; hold **R** to peek at the other language without breaking your flow.
-- **Faithful Staging, Opening Video & Russian Poetry** — Full 30 fps upright opening video with independent toggleable subtitles (**X** on/off, **L** language) and A/V clock sync; both original Russian poetry recordings preserved with timed verse cards on the lower screen in Chinese and bilingual modes; stacked-expression compositing fixed so overlapping portraits never wash out.
-- **Built for All 6 Hardware Models** — Automatically adapts to Old 3DS/2DS (`400 × 240`, Compact memory tier), New 2DS XL (`800 × 240` wide mode), and stereoscopic 3D models with live 3D slider depth. Dedicated thumbnail sheets (`260` pre-baked `.t3x`) keep Save/Load and Gallery browsing light on Old 3DS VRAM.
-- **Audio playback** uses six 4,068-frame NDSP buffers. CSND follows the hardware clock divider and avoids overwriting samples about to play. All 38 looping tracks passed the host decoder test.
-- **Real Automated Verification Gates** — Every build passes Gate 1 (byte-for-byte CIA RomFS & ExHeader audit across 887 files) and Gate 2 (host C++ headless VM walking all 17,514 instructions, cold-process save/load round-trips, rich-text word-wrap, `{nw}` pagination, and BGM loop probes).
+- **Zero-Wrapper Native C++17 Engine** — Instead of wrapping Ren'Py or Python on a 268–804 MHz handheld, the full 10-chapter game compiles into a compact **`.zbin v2` bytecode VM** (`214 KB`, `17,514` ops) rendered directly with `libctru` / `Citro2D`. Boot is instant, memory stays tight on Old 3DS (`64 MB` RAM), and frame pacing hits **59.8 FPS median** on New 3DS XL.
+- **Dual-Screen Reading & 3 Switchable Bottom Panels** — Keep classic ADV dialogue on top, or press **SELECT** to dock text onto the touch screen and give artwork the entire upper display. Switch freely between the **Shortwave Radio** (live 4600–4650 kHz dial + five-segment audio meter), **Quick Grid**, and **Soviet Archive**, plus **Focus mode** (**Down**) and **Cinema** vs **Clean Original** presentation.
+- **Instant EN / ZH / Bilingual Switching** — 100% coverage across all **11,951 dialogue entries** (11,975 script strings), validated against English character names and rich-text tags. Press **L** at any line to cycle English, Simplified Chinese, or stacked EN+ZH; hold **R** to peek at the other language without breaking reading flow.
+- **Faithful Staging, 30 fps Opening Video & Russian Poetry** — Full 30 fps upright opening video with independent toggleable subtitles (**X** on/off, **L** language) and hardware A/V clock sync; both original Russian poetry recordings preserved with timed verse cards on the lower screen in Chinese and bilingual modes; stacked-expression compositing fixed so overlapping portraits never wash out.
+- **All 6 Hardware Models & Smart VRAM Budgeting** — Automatically adapts to Old 3DS/2DS (`400 × 240`, Compact memory tier), New 2DS XL (`800 × 240` wide mode), and stereoscopic 3D models with live 3D slider depth. **260 pre-baked `.t3x` thumbnails** keep Save/Load and Gallery browsing lightweight on Old 3DS VRAM, alongside an in-game **Reading Archive** and **38-track Music Room**.
+- **Zero-Silence Dual-Backend Audio** — Threaded 6-buffer (`6 × 4,068` frames) NDSP streaming with automatic block-aligned CSND fallback so audio works out of the box even without `dspfirm.cdc`. All 38 looping BGM tracks pass the host zero-padding decoder probe.
+- **Dual Automated Verification Gates** — Every build passes **Gate 1** (byte-for-byte CIA RomFS & ExHeader audit across 887 files) and **Gate 2** (host C++ headless VM walking all 17,514 instructions, cold-process save/load round-trips, rich-text word wrap, `{nw}` pagination, and BGM loop probes).
 
 ## By the Numbers
 
@@ -148,9 +153,17 @@ zato-3ds.cia · 162,698,176 B · SHA256 `c16a7b1d8f9ce65bf87c0d1f1fa6e507a286838
 
 Verify with `Get-FileHash .\zato-3ds.cia -Algorithm SHA256` against `SHA256SUMS.txt` before installing. See [build_metrics.json](docs/build_metrics.json) for the full machine-generated breakdown. For hardware frame profiling, copy `/3ds/zato-3ds/audit_log.txt` from your SD card and run `python tools/frame_stats.py dist/audit_log.txt`.
 
+## Copyright, Disclaimer & Takedown
+
+- **Non-Commercial Fan Project**: This project is an independent, non-commercial community preservation and porting effort created out of appreciation for the original work. It is not affiliated with, endorsed by, or sponsored by **FERRY (Nopanamaman)**, Valve/Steam, or Nintendo.
+- **Support the Original Creator**: Please support the official release of *Z.A.T.O. // I Love the World and Everything In It* on [Steam](https://store.steampowered.com/app/4122860/). Building from source requires your own copy of the original game files.
+- **Strict Asset Separation**: This Git repository distributes **only** original C++17 engine code, Python build/verification tooling, and community Simplified Chinese text tables (`translations/zh_cn.json`). No original `.rpa` archives, `.rpyc` scripts, English game text, CG/sprites, audio, video, or third-party font files are included in the source tree.
+- **No Commercial Use or Asset Extraction**: Commercial use, paid redistribution, or extracting original artwork/audio/video from any release package for unrelated use is strictly prohibited.
+- **Rights Holder Removal Notice (Takedown / 侵删)**: All original story, characters, artwork, music, voice recordings, and video belong solely to their respective copyright holders. If you are a copyright owner or authorized agent and believe any content, screenshot, translation, or release artifact infringes your rights or needs attribution updated, please open an issue on [GitHub Issues](https://github.com/starrimly/zato-3ds/issues) or contact the maintainer via [GitHub Profile](https://github.com/starrimly) specifying the affected file/version and work title. **Upon verification, the affected content will be removed or corrected immediately with top priority.** Please do not post private personal identity documents in public issues.
+
 ## Credits & License
 
 - [LowVH](https://github.com/LowVH) edited “Light” for the HOME Menu banner.
 - **Original Game**: Created by **FERRY (Nopanamaman)**. This community port is independent of the original creator and Nintendo.
 - **Community**: Thanks to the Chinese translation community, the players who captured real-hardware test photos, and Gemini Neon.
-- **License**: Port engine and build tooling are released under the [MIT License](LICENSE). Original script, artwork, music, and voice recordings belong to their respective copyright holders. See [THIRD_PARTY.md](THIRD_PARTY.md) for full music, voice, typeface, and library notices.
+- **License**: Port engine and build tooling are released under the [MIT License](LICENSE) (**code only**). Original script, artwork, music, and voice recordings belong to their respective copyright holders. See [THIRD_PARTY.md](THIRD_PARTY.md) for full music, voice, typeface, library, and rights-holder notices.

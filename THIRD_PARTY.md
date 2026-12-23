@@ -1,14 +1,22 @@
-# Credits and notices
+# Credits, Rights & Takedown Notices · 署名、版权与侵删联系
 
-The native port and build tools by starrim are distributed with the accompanying MIT [LICENSE](LICENSE).
+The native port engine and build tools by starrim are distributed under the accompanying MIT [LICENSE](LICENSE) (**code only**).
 Thank you to Gemini Neon and the Chinese translation community.
 Thanks to [LowVH](https://github.com/LowVH) for editing the soundtrack piece *Light* into the [HOME Menu jingle](https://github.com/starrimly/zato-3ds/issues/2).
 
-FERRY (Nopanamaman) created *Z.A.T.O. // I Love the World and Everything In It*.
+FERRY (Nopanamaman) created *Z.A.T.O. // I Love the World and Everything In It* ([Steam](https://store.steampowered.com/app/4122860/)).
 The original credits name Abstraction, Kirk Osamayo, Oleg Mazur, Julia Felix and WELC0MEИ0 for music,
 SCENE for *Out of Love (Instrumental Version)*, Jay Varton for *Golf*, and Воробушек for voice.
-The original story, artwork, recordings and video remain with their respective owners.
-The MIT grant applies only to the port code.
+The original story, characters, dialogue, artwork, music, voice recordings, video, and trademarks remain the sole property of their respective copyright holders.
+This is an independent, non-commercial fan project with no affiliation to FERRY (Nopanamaman) or Nintendo.
+The MIT license grant applies **only** to the original port engine and build tooling source code in this repository; it grants no rights to any third-party game assets, screenshots, fonts, or packaged game data.
+
+## Rights Holders & Takedown Contact · 权利人联系与侵删声明
+
+- **English**: If you are a rights holder or authorized representative and wish to request attribution correction or removal of any file, translation, screenshot, or release attachment, please open an issue at [GitHub Issues](https://github.com/starrimly/zato-3ds/issues) or reach out via the [maintainer's GitHub profile](https://github.com/starrimly), stating the work title and affected file or release tag. Verified rights-holder requests are prioritized for immediate removal or correction. Please do not attach private personal documents in public issues. Do not extract or redistribute original game assets from any release package.
+- **简体中文**：原作剧本、角色、美术、配乐、朗诵、片头视频及一切第三方素材版权均归各自权利人所有。本仓库 MIT 许可仅适用于自研引擎与构建工具代码，严禁商业使用或从发布附件中拆取原作素材另行传播。若您是版权方或授权代表，希望更正署名或要求下架涉及的文件/版本（侵删），请在 [GitHub Issues](https://github.com/starrimly/zato-3ds/issues) 标明涉及的文件或版本号及作品名称，或通过 [维护者主页](https://github.com/starrimly) 联系；核实后将第一时间优先下架并处理。请勿在公开讨论区附上私人身份证明材料。
+
+## Toolchain & Libraries
 
 The build uses devkitPro / devkitARM, libctru, Citro2D, Citro3D and libjpeg.
 This software is based in part on the work of the Independent JPEG Group.

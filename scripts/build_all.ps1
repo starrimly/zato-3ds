@@ -3,12 +3,13 @@ param(
     [switch]$SkipAudio,
     [switch]$ReuseMedia,
     [switch]$Deploy,
-    [string]$N3dsHost = "10.239.242.40",
+    [string]$N3dsHost = $env:N3DS_HOST,
     [int]$N3dsPort = 5000
 )
 $ErrorActionPreference = "Stop"
 $Root = (Resolve-Path "$PSScriptRoot/..").Path
-$Docker = "$env:ProgramFiles\Docker\Docker\resources\bin\docker.exe"
+$DockerCmd = Get-Command docker -ErrorAction SilentlyContinue
+$Docker = if ($DockerCmd) { $DockerCmd.Source } else { "$env:ProgramFiles\Docker\Docker\resources\bin\docker.exe" }
 $env:PYTHONUTF8 = "1"
 function Invoke-ZatoStep {
     param([string]$Program)
@@ -52,6 +53,7 @@ try {
     Invoke-ZatoStep python tools/emit_metrics.py
     Invoke-ZatoStep python tools/verify_release.py
     if ($Deploy) {
+        if (-not $N3dsHost) { throw "Pass -N3dsHost <3DS_LAN_IP> or set N3DS_HOST when using -Deploy." }
         Invoke-ZatoStep python scripts/ftp_deploy.py --host $N3dsHost --port $N3dsPort --put dist/zato-3ds.cia /cias/zato-3ds.cia
     }
 } finally {

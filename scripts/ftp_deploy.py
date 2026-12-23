@@ -2,6 +2,7 @@
 """Deploy Z.A.T.O. 3DS builds to New 3DS via ftpd with atomic .part rename & size verification."""
 import argparse
 import ftplib
+import os
 from pathlib import Path
 
 
@@ -55,11 +56,13 @@ def fetch_log(ftp: ftplib.FTP, remote_path: str, local_path: Path) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser(description="Deploy Z.A.T.O. 3DS build via ftpd.")
-    p.add_argument("--host", default="10.239.242.40")
+    p.add_argument("--host", default=os.environ.get("N3DS_HOST", ""), help="3DS ftpd LAN IP (or set N3DS_HOST)")
     p.add_argument("--port", type=int, default=5000)
     p.add_argument("--put", nargs=2, metavar=("LOCAL", "REMOTE"), action="append", default=[])
     p.add_argument("--get-log", nargs=2, metavar=("REMOTE", "LOCAL"), action="append", default=[])
     args = p.parse_args()
+    if not args.host:
+        p.error("Missing --host (or set the N3DS_HOST environment variable).")
 
     ftp = ftplib.FTP()
     ftp.connect(args.host, args.port, timeout=30)

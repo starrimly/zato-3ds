@@ -44,3 +44,9 @@ venv/
 .DS_Store
 Thumbs.db
 .swarm/
+
+# Local notes and scratch outputs
+AGENTS.md
+HANDOVER.md
+output/
+promo/

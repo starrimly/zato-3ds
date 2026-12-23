@@ -22,11 +22,15 @@ SOFTWARE.
 
 ---
 
-Third-Party Copyright Exclusion
+Third-Party Copyright Exclusion & Takedown Policy
 
 This license applies only to the original source code of the zato-3ds native
 engine and its tooling in this repository. It does not apply to, and grants no
-rights in, any artwork, music, video, script, dialogue, characters, trademarks
-or other assets from the original game "Z.A.T.O. // I Love the World and
-Everything In It", all of which remain the property of FERRY // NOPANAMAMAN.
-No such third-party assets are included or distributed in this repository.
+rights in, any artwork, music, video, script, dialogue, characters, fonts,
+trademarks, or other assets from the original game "Z.A.T.O. // I Love the
+World and Everything In It", all of which remain the property of
+FERRY // NOPANAMAMAN and their respective rights holders.
+No original game packages or third-party media assets are distributed in this
+source repository. This project is strictly non-commercial and unaffiliated
+with the original creator or Nintendo. Rights holders may request immediate
+removal or attribution correction as described in THIRD_PARTY.md.
